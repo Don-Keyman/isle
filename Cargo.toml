@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = ["crates/isle-core", "crates/isle-win"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+tiny-skia = "0.12"
+cosmic-text = "0.19"
+resvg = { version = "0.51", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+
+# The software renderer is unusable unoptimized, so even dev builds optimize.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# No profile here may set `panic = "abort"`: the island catches a panic in a module and
+# switches that module off (`guarded` in isle-core's shell/host.rs), which needs unwinding.
+# With abort, one module's panic ends the tray, the pipe, the hotkeys and every other module.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

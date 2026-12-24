@@ -1,0 +1,17 @@
+[package]
+name = "isle-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tiny-skia.workspace = true
+cosmic-text.workspace = true
+resvg.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+
+[[bin]]
+name = "isle-sim"
+path = "src/bin/isle-sim.rs"

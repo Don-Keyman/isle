@@ -1,0 +1,16 @@
+# Every checkout builds into its own target/ directory (never a shared one).
+# tools/remote/w.cmd overrides this with CARGO_TARGET_DIR.
+[build]
+target-dir = "target"
+
+# Windows builds use the gnu toolchain (no Visual Studio needed) but link with rust-lld,
+# which ships inside that toolchain.
+#
+# Why: the windows crates import OS functions with raw-dylib. On this target rustc turns
+# those into import libraries with dlltool, and the toolchain's own GNU ld (2.42) then
+# mis-links them whenever two crates import from the same DLL: only one group of imports
+# gets a descriptor, the rest are never bound, and the first call through one jumps to a
+# garbage address before main() runs (exit code 0xC0000005). lld links them correctly.
+[target.x86_64-pc-windows-gnu]
+linker = "rust-lld"
+rustflags = ["-C", "linker-flavor=ld.lld"]

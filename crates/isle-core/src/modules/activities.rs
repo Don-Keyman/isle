@@ -1,0 +1,576 @@
+//! Live activities: what scripts and tools post over the pipe, with the `isle` command or
+//! on their own. A build, a copy, a coding agent that waits for an answer.
+//!
+//! The wire format is a promise to the people who write those scripts. It is written down
+//! in `docs/LIVE-ACTIVITIES.md`: the commands, their arguments, and the error texts
+//! `missing id`, `missing title`, `bad color: <value>` and `no such activity: <id>` here
+//! are that document's. Every other argument that cannot be taken is refused the same
+//! way, as `bad <name>: ...`, and a request that is refused changes nothing.
+//!
+//! An error text goes back over the pipe and into the log, and what a request holds is not
+//! ours to spread. So an error text repeats at most 64 characters of a value, and nothing
+//! of an argument that takes any text (people's own words travel in those): for these it
+//! says what was expected instead, `bad subtitle: not text`.
+
+pub(super) mod kit;
+mod scenarios;
+#[cfg(test)]
+mod tests;
+
+use super::{Activity, Cx, Module, ModuleMeta, Presentation};
+use crate::color::Color;
+use crate::geom::{size, vec2, Rect, Size};
+use crate::gfx::{Align, Gfx, Icon};
+use crate::ipc::Response;
+use crate::sim::Sim;
+use crate::ui::{Ui, THEME};
+use kit::{Mark, Outcome};
+use serde_json::{json, Value};
+
+static META: ModuleMeta = ModuleMeta {
+    id: "activities",
+    name: "Live activities",
+    about: "Progress and messages that scripts and tools post.",
+    icon: Icon::Activity,
+    default_enabled: true,
+    hidden: false,
+    options: &[],
+};
+
+pub fn new() -> Box<dyn Module> {
+    Box::new(Activities::default())
+}
+
+/// The icon of an activity that names none, or names one the island does not have.
+const DEFAULT_ICON: Icon = Icon::Activity;
+/// How long the banner of an ending shows, and a message that does not say. A message
+/// that asks for more than a minute gets the minute.
+const SHOWS: f64 = 4.0;
+const NOTE_MAX: f64 = 60.0;
+/// When more announcements than this wait for their turn, some are dropped, but never a failure.
+const WAITING_MAX: usize = 8;
+/// The most that is kept of a text: more is never drawn.
+const TEXT_MAX: usize = 1024;
+/// The longest id, and the most activities that run at once. Nothing times out by itself
+/// (a command line that is killed never sends `end`), so there has to be an end to them.
+const ID_MAX: usize = 64;
+const RUNNING_MAX: usize = 64;
+/// The most an error text repeats of a value that a request holds: as much as an id can
+/// be long, so that an id that exists is never cut.
+const ECHO: usize = ID_MAX;
+/// The open view: its width, the space between two activities, and the parts of one: the
+/// line with the title, the icon's column beside it, and the lines under it. The width is
+/// 380: next to the widest percentage and the dismiss button, a
+/// title then has more than the 220 the pill gives it.
+const VIEW_WIDTH: f32 = 380.0;
+const BLOCK_GAP: f32 = 16.0;
+const HEAD: f32 = 28.0;
+const COLUMN: f32 = 28.0;
+const LINE: f32 = 18.0;
+const BAR_BAND: f32 = 14.0;
+
+/// What is said once something is over. One at a time shows, each for its whole time.
+#[derive(Clone, Copy)]
+struct Over {
+    /// How it ended. None for a message.
+    outcome: Option<Outcome>,
+    /// How long it shows, and since when. None: it waits for its turn.
+    secs: f64,
+    since: Option<f64>,
+    /// The lower goes first.
+    turn: u64,
+}
+
+impl Over {
+    /// When its time is up, if it shows.
+    fn until(&self) -> Option<f64> {
+        self.since.map(|since| since + self.secs)
+    }
+}
+
+/// One thing on the island: an activity that runs, the announcement of how one ended, or a message.
+#[derive(Clone)]
+struct Item {
+    /// Its name on the island: `run:<id>` while it runs, `end:<n>` for the banner of its
+    /// ending and `note:<n>` for a message, so that an id can run again while its last
+    /// ending is still being announced.
+    key: String,
+    /// Empty for a message.
+    id: String,
+    title: String,
+    /// Under the title: the subtitle while it runs, then how it ended; the body of a message.
+    detail: String,
+    icon: Icon,
+    /// None = the default: Sky for an activity, Ink for a message.
+    color: Option<Color>,
+    progress: Option<f64>,
+    indeterminate: bool,
+    /// Seconds left, and when that was said.
+    eta: Option<(f64, f64)>,
+    priority: u8,
+    started: f64,
+    /// It has ended, or it is a message.
+    over: Option<Over>,
+}
+
+impl Item {
+    fn new(key: String, id: &str, now: f64) -> Item {
+        Item {
+            key,
+            id: id.into(),
+            title: String::new(),
+            detail: String::new(),
+            icon: DEFAULT_ICON,
+            color: None,
+            progress: None,
+            indeterminate: false,
+            eta: None,
+            priority: 50,
+            started: now,
+            over: None,
+        }
+    }
+
+    /// Changes what `args` names of a running activity. Err says which argument is bad.
+    fn apply(&mut self, args: &Value, now: f64) -> Result<(), String> {
+        if let Some(title) = text(args, "title")? {
+            self.title = Some(title).filter(|title| !title.trim().is_empty()).ok_or("missing title")?.into();
+        }
+        if let Some(subtitle) = text(args, "subtitle")? {
+            self.detail = subtitle.into();
+        }
+        if let Some(icon) = text(args, "icon")? {
+            self.icon = Icon::from_name(icon).unwrap_or(DEFAULT_ICON);
+        }
+        if let Some(color) = color(args)? {
+            self.color = Some(color);
+        }
+        if let Some(seconds) = number(args, "eta", f64::MAX)? {
+            self.eta = Some((seconds, now));
+        }
+        if let Some(value) = given(args, "priority") {
+            // (a whole number that arrives as a float, 60.0, is the same number)
+            let whole = value.as_f64().filter(|n| n.fract() == 0.0 && (0.0..=255.0).contains(n));
+            self.priority = whole.ok_or("bad priority: not a whole number from 0 to 255")? as u8;
+        }
+        // In this order: a request that names both gets the fraction, which is the better answer.
+        if let Some(indeterminate) = arg(args, "indeterminate", Value::as_bool)? {
+            self.indeterminate = indeterminate;
+            self.progress = self.progress.filter(|_| !indeterminate);
+        }
+        if let Some(fraction) = number(args, "progress", 1.001)? {
+            // (steps that are added up come out a hair over 1)
+            (self.progress, self.indeterminate) = (Some(fraction.min(1.0)), false);
+        }
+        Ok(())
+    }
+
+    fn accent(&self) -> Color {
+        match self.over {
+            Some(Over { outcome: Some(outcome), .. }) => outcome.color(),
+            Some(_) => self.color.unwrap_or(THEME.ink),
+            None => self.color.unwrap_or(THEME.sky),
+        }
+    }
+
+    /// What the pill says at its right end, and the widest that gets while it keeps its
+    /// shape: the percentage, or without one how long it has been running.
+    fn value(&self, now: f64) -> (String, String) {
+        match self.progress {
+            Some(fraction) => (kit::percent(fraction), "100%".into()),
+            None => {
+                let time = kit::clock(now - self.started);
+                let widest = kit::zeros(&time);
+                (time, widest)
+            }
+        }
+    }
+
+    /// Seconds until the running time next shows another second.
+    fn next_second(&self, now: f64) -> f64 {
+        1.0 - (now - self.started).max(0.0).fract()
+    }
+
+    /// The seconds still to go, counted down from what was last said, if any are left. It
+    /// counts in step with the running time, so the two tick as one.
+    fn left(&self, now: f64) -> Option<f64> {
+        let tick = self.started + (now - self.started).max(0.0).floor();
+        self.eta.map(|(seconds, said)| seconds - (tick - said)).filter(|left| *left >= 1.0)
+    }
+
+    /// How tall its block in the open view is.
+    fn height(&self) -> f32 {
+        let detail = if self.detail.is_empty() { 0.0 } else { LINE };
+        match self.over {
+            Some(_) => HEAD + detail,
+            None => HEAD + detail + if self.progress.is_some() || self.indeterminate { BAR_BAND } else { 0.0 } + LINE,
+        }
+    }
+
+    /// Draws its block in the open view. True when its dismiss button was clicked.
+    fn draw_block(&self, ui: &mut Ui, block: Rect) -> bool {
+        let now = ui.now();
+        let small = THEME.secondary(THEME.small);
+        let (head, rest) = block.split_top(HEAD);
+        let (mark, head) = head.split_left(COLUMN);
+        let mark = Rect::from_center(vec2(mark.x + 9.0, mark.center().y), size(18.0, 18.0));
+        // everything under the title lines up with it
+        let mut rest = Rect { x: rest.x + COLUMN, w: (rest.w - COLUMN).max(0.0), ..rest };
+        let mut line = |height: f32| {
+            let (line, below) = rest.split_top(height);
+            rest = below;
+            line
+        };
+        if let Some(over) = self.over {
+            // How it ended, where it stood. The banner says the same once the view is closed.
+            match over.outcome {
+                Some(outcome) => kit::badge(ui, mark, outcome),
+                None => ui.icon(mark, self.icon, self.accent()),
+            }
+            ui.label(head, &self.title, &THEME.primary(THEME.body));
+            ui.label(line(LINE), &self.detail, &small);
+            return false;
+        }
+        ui.icon(mark, self.icon, self.accent());
+        let (head, dismiss) = head.split_right(HEAD);
+        let head = match self.progress {
+            Some(fraction) => {
+                let style = THEME.secondary(THEME.body);
+                let room = ui.measure("100%", &style).w;
+                let (title, percent) = head.split_right(room + 10.0);
+                ui.label_in(percent, &kit::percent(fraction), Align::Right, &style);
+                title
+            }
+            None => head,
+        };
+        ui.label(Rect { w: (head.w - 6.0).max(0.0), ..head }, &self.title, &THEME.primary(THEME.body));
+        if !self.detail.is_empty() {
+            ui.label(line(LINE), &self.detail, &small);
+        }
+        if self.progress.is_some() || self.indeterminate {
+            let band = line(BAR_BAND);
+            kit::bar(ui, Rect { y: band.y + 6.0, h: 4.0, ..band }, self.progress.map(|fraction| fraction as f32), self.accent());
+        }
+        // how long it has run, and how long it still takes
+        let times = line(LINE);
+        ui.label(times, &kit::clock(now - self.started), &small);
+        if let Some(left) = self.left(now) {
+            ui.label_in(times, &format!("{} left", kit::clock(left)), Align::Right, &small);
+        }
+        ui.wake_in(self.next_second(now));
+        // (out into the panel's padding, so that the cross ends where the bar does)
+        ui.icon_button("dismiss", Rect { x: dismiss.x + 9.0, ..dismiss }, Icon::X)
+    }
+}
+
+// ---- reading arguments ----
+
+/// The first characters of `text`: as many as an error text repeats.
+fn cut(text: &str) -> String {
+    text.chars().take(ECHO).collect()
+}
+
+/// What `update` and `end` answer for an id that nothing runs under.
+fn unknown(id: &str) -> String {
+    format!("no such activity: {}", cut(id))
+}
+
+/// The argument `name`, if it was given: null counts as not given.
+fn given<'a>(args: &'a Value, name: &str) -> Option<&'a Value> {
+    args.get(name).filter(|value| !value.is_null())
+}
+
+/// The argument `name` as `read` reads it. Err names the value that `read` does not take:
+/// text bare, anything else as JSON.
+fn arg<'a, T>(args: &'a Value, name: &str, read: impl FnOnce(&'a Value) -> Option<T>) -> Result<Option<T>, String> {
+    let Some(value) = given(args, name) else { return Ok(None) };
+    let named = || value.as_str().map_or_else(|| cut(&value.to_string()), cut);
+    read(value).map(Some).ok_or_else(|| format!("bad {name}: {}", named()))
+}
+
+/// An argument that takes any text. People's own words travel in these, so what is not
+/// text is not repeated: the answer says what was expected. Cut at `TEXT_MAX` characters.
+fn text<'a>(args: &'a Value, name: &str) -> Result<Option<&'a str>, String> {
+    let Some(value) = given(args, name) else { return Ok(None) };
+    let text = value.as_str().ok_or_else(|| format!("bad {name}: not text"))?;
+    Ok(Some(text.char_indices().nth(TEXT_MAX).map_or(text, |(end, _)| &text[..end])))
+}
+
+/// A number from 0 to `max`.
+fn number(args: &Value, name: &str, max: f64) -> Result<Option<f64>, String> {
+    arg(args, name, |value| value.as_f64().filter(|n| (0.0..=max).contains(n)))
+}
+
+/// `#` and six hex digits, or one of the palette's names.
+fn color(args: &Value) -> Result<Option<Color>, String> {
+    arg(args, "color", |value| {
+        let name = value.as_str()?;
+        let palette = [("amber", THEME.amber), ("mint", THEME.mint), ("sky", THEME.sky), ("coral", THEME.coral), ("violet", THEME.violet)];
+        let known = palette.iter().find(|(known, _)| name.eq_ignore_ascii_case(known)).map(|(_, color)| *color);
+        // (digits and nothing else: the parser would take a sign with each pair, "#+1+2+3")
+        let hex = name.strip_prefix('#').filter(|hex| hex.len() == 6 && hex.bytes().all(|digit| digit.is_ascii_hexdigit()));
+        known.or_else(|| hex.and_then(Color::parse))
+    })
+}
+
+/// Text that has to be there and say something: white space alone is as good as nothing.
+fn required<'a>(args: &'a Value, name: &str) -> Result<&'a str, String> {
+    text(args, name)?.filter(|text| !text.trim().is_empty()).ok_or_else(|| format!("missing {name}"))
+}
+
+#[derive(Default)]
+struct Activities {
+    items: Vec<Item>,
+    /// Counts endings and messages, for their keys.
+    serial: u64,
+}
+
+impl Activities {
+    fn running(&self, id: &str) -> Option<usize> {
+        self.items.iter().position(|item| item.over.is_none() && item.id == id)
+    }
+
+    /// The activities, without the messages, best first as the island ranks them: by
+    /// priority, then the newer. The document promises that the highest priority is shown first.
+    fn ranked(&self) -> Vec<&Item> {
+        let mut list: Vec<_> = self.items.iter().filter(|item| !item.id.is_empty()).collect();
+        list.sort_by(|a, b| b.priority.cmp(&a.priority).then(b.started.total_cmp(&a.started)));
+        list
+    }
+
+    /// Puts away the announcement whose time is up and lets the one that has waited longest
+    /// have its turn. To be called after every change.
+    fn advance(&mut self, cx: &mut Cx) {
+        let now = cx.now;
+        // (a message that asks for no time at all gets none)
+        self.items.retain(|item| item.over.is_none_or(|over| over.secs > 0.0 && over.until().is_none_or(|until| until > now)));
+        if !self.items.iter().any(|item| item.over.is_some_and(|over| over.since.is_some())) {
+            if let Some(next) = self.items.iter_mut().filter_map(|item| item.over.as_mut()).min_by_key(|over| over.turn) {
+                next.since = Some(now);
+            }
+        }
+        let waits = |item: &&Item| item.over.is_some_and(|over| over.since.is_none());
+        while self.items.iter().filter(waits).count() > WAITING_MAX {
+            // the oldest success makes way, without one the oldest message or cancelled one; a failure never
+            let oldest = |success: bool| {
+                let may = self.items.iter().filter(waits).filter_map(|item| item.over);
+                let may = may.filter(|over| over.outcome != Some(Outcome::Failed) && (!success || over.outcome == Some(Outcome::Done)));
+                may.map(|over| over.turn).min()
+            };
+            let Some(turn) = oldest(true).or_else(|| oldest(false)) else { break };
+            self.items.retain(|item| item.over.is_none_or(|over| over.turn != turn));
+        }
+        if let Some(until) = self.items.iter().find_map(|item| item.over?.until()) {
+            cx.wake_at(until);
+        }
+    }
+
+    /// `start` and `update`: changes the running activity `args` names. `start` makes it if
+    /// it is not there.
+    fn change(&mut self, args: &Value, now: f64, start: bool) -> Result<(), String> {
+        let id = required(args, "id")?;
+        if start {
+            if id.chars().count() > ID_MAX {
+                return Err(format!("bad id: longer than {ID_MAX} characters"));
+            }
+            required(args, "title")?;
+        }
+        let at = self.running(id);
+        let mut item = match at {
+            Some(at) => self.items[at].clone(),
+            None if !start => return Err(unknown(id)),
+            None if self.items.iter().filter(|item| item.over.is_none()).count() >= RUNNING_MAX => return Err("too many activities".into()),
+            None => Item::new(format!("run:{id}"), id, now),
+        };
+        item.apply(args, now)?; // on a copy: a request that is refused changes nothing
+        match at {
+            Some(at) => self.items[at] = item,
+            None => self.items.push(item),
+        }
+        Ok(())
+    }
+
+    fn end(&mut self, args: &Value, now: f64) -> Result<(), String> {
+        let id = required(args, "id")?;
+        let at = self.running(id).ok_or_else(|| unknown(id))?;
+        let result = arg(args, "result", |value| match value.as_str()? {
+            "ok" => Some(Outcome::Done),
+            "fail" => Some(Outcome::Failed),
+            "cancel" => Some(Outcome::Cancelled),
+            _ => None,
+        })?;
+        let outcome = result.unwrap_or(Outcome::Done);
+        let message = text(args, "message")?.filter(|message| !message.is_empty());
+        self.serial += 1;
+        let item = &mut self.items[at];
+        item.detail = message.map_or_else(|| outcome.sentence(now - item.started), String::from);
+        item.key = format!("end:{}", self.serial);
+        item.over = Some(Over { outcome: Some(outcome), secs: SHOWS, since: None, turn: self.serial });
+        Ok(())
+    }
+
+    fn notify(&mut self, args: &Value, now: f64) -> Result<(), String> {
+        let title = required(args, "title")?;
+        let mut note = Item::new(String::new(), "", now);
+        note.title = title.into();
+        note.detail = text(args, "body")?.unwrap_or_default().into();
+        note.icon = text(args, "icon")?.and_then(Icon::from_name).unwrap_or(Icon::Bell);
+        note.color = color(args)?;
+        let secs = number(args, "seconds", f64::MAX)?.unwrap_or(SHOWS).min(NOTE_MAX);
+        self.serial += 1;
+        note.over = Some(Over { outcome: None, secs, since: None, turn: self.serial });
+        note.key = format!("note:{}", self.serial);
+        self.items.push(note);
+        Ok(())
+    }
+
+    fn list(&self, now: f64) -> Vec<Value> {
+        let running = self.ranked().into_iter().filter(|item| item.over.is_none());
+        let entry = |item: &Item| {
+            json!({
+                "id": item.id,
+                "title": item.title,
+                "subtitle": Some(&item.detail).filter(|detail| !detail.is_empty()),
+                "progress": item.progress,
+                "indeterminate": item.indeterminate,
+                "elapsed": (now - item.started).max(0.0) as u64,
+            })
+        };
+        running.map(entry).collect()
+    }
+
+    /// The open view: one block per activity, best first.
+    fn draw_view(&mut self, ui: &mut Ui) {
+        let blocks = self.ranked();
+        if blocks.is_empty() {
+            return ui.close(); // the last one has gone: nothing to look at
+        }
+        let body = ui.rect().inset(THEME.pad_panel);
+        let content = blocks.iter().map(|item| item.height() + BLOCK_GAP).sum::<f32>() - BLOCK_GAP;
+        let mut dismissed = None;
+        // (the scroll area runs 10 px into the panel's padding, where its thumb then sits)
+        ui.scroll("activities", Rect { w: body.w + 10.0, ..body }, content, |ui| {
+            // a panel is never under 120 high: in one that is taller than its content, that sits in the middle
+            let mut y = ui.rect().y + ((ui.rect().h - content) / 2.0).max(0.0).round();
+            for item in &blocks {
+                let block = Rect { x: body.x, y, w: body.w, h: item.height() };
+                y += block.h + BLOCK_GAP;
+                ui.scope(&item.key, |ui| {
+                    if item.draw_block(ui, block) {
+                        dismissed = Some(item.key.clone());
+                    }
+                });
+            }
+        });
+        if let Some(key) = dismissed {
+            self.items.retain(|item| item.key != key);
+        }
+    }
+}
+
+impl Module for Activities {
+    fn meta(&self) -> &'static ModuleMeta {
+        &META
+    }
+
+    fn activities(&self, _cx: &Cx, out: &mut Vec<Activity>) {
+        for item in &self.items {
+            // (one that waits for its turn is not on the island yet)
+            let Some(since) = item.over.map_or(Some(item.started), |over| over.since) else { continue };
+            out.push(match item.over {
+                None => {
+                    let live = Activity::live(item.key.as_str(), item.priority, since).accent(item.accent()).expandable();
+                    match item.progress {
+                        Some(fraction) => live.progress(fraction as f32),
+                        None if item.indeterminate => live.busy(),
+                        None => live,
+                    }
+                }
+                Some(over) => {
+                    let banner = Activity::transient(item.key.as_str(), 100, since, since + over.secs).accent(item.accent()).banner();
+                    // Success closes the loop: the whole edge lights up in Mint. Failure lights
+                    // it in Coral. What was cancelled, and a message, leave it dark.
+                    match over.outcome {
+                        Some(Outcome::Done | Outcome::Failed) => banner.progress(1.0),
+                        _ => banner,
+                    }
+                }
+            });
+        }
+    }
+
+    fn ipc(&mut self, cmd: &str, args: &Value, cx: &mut Cx) -> Option<Response> {
+        let now = cx.now;
+        let done = |result: Result<(), String>| result.map_or_else(Response::err, |()| Response::ok());
+        let answer = match cmd {
+            "start" => done(self.change(args, now, true)),
+            "update" => done(self.change(args, now, false)),
+            "end" => done(self.end(args, now)),
+            "notify" => done(self.notify(args, now)),
+            "list" => Response::data(json!({ "activities": self.list(now) })),
+            "clear" => {
+                self.items.clear();
+                Response::ok()
+            }
+            _ => return None,
+        };
+        self.advance(cx);
+        Some(answer)
+    }
+
+    fn tick(&mut self, cx: &mut Cx) {
+        self.advance(cx);
+    }
+
+    /// A click on an activity opens the view (the island does that). A click on the banner
+    /// of an ending or on a message puts it away.
+    fn click(&mut self, key: &str, cx: &mut Cx) -> bool {
+        let before = self.items.len();
+        self.items.retain(|item| item.over.is_none() || item.key != key);
+        let clicked = self.items.len() < before;
+        self.advance(cx); // the next one has its turn at once
+        clicked
+    }
+
+    fn measure(&self, key: &str, presentation: Presentation, cx: &Cx, gfx: &mut Gfx) -> Size {
+        match (presentation, self.items.iter().find(|item| item.key == key)) {
+            (Presentation::Expanded, _) => {
+                let blocks = self.ranked();
+                let content = blocks.iter().map(|item| item.height() + BLOCK_GAP).sum::<f32>() - BLOCK_GAP;
+                size(VIEW_WIDTH, content.max(0.0) + 2.0 * THEME.pad_panel)
+            }
+            (Presentation::Compact, Some(item)) => kit::pill_size(gfx, &item.title, &item.value(cx.now).1),
+            (Presentation::Banner, Some(item)) => kit::banner_size(gfx, &item.title, &item.detail),
+            _ => presentation.default_size(),
+        }
+    }
+
+    fn draw(&mut self, key: &str, presentation: Presentation, ui: &mut Ui) {
+        if presentation == Presentation::Expanded {
+            return self.draw_view(ui); // whatever it was opened for: the view shows them all
+        }
+        let Some(item) = self.items.iter().find(|item| item.key == key) else { return };
+        let (mark, accent) = (Mark::Icon(item.icon), item.accent());
+        match presentation {
+            Presentation::Compact => {
+                let (value, widest) = item.value(ui.now());
+                kit::pill(ui, mark, accent, &item.title, &value, &widest);
+                if item.progress.is_none() {
+                    ui.wake_in(item.next_second(ui.now()));
+                }
+            }
+            Presentation::Minimal => kit::bubble(ui, mark, accent, item.progress.map(|fraction| fraction as f32), item.indeterminate),
+            Presentation::Banner | Presentation::Expanded => {
+                let at = kit::banner(ui, &item.title, &item.detail);
+                match item.over {
+                    Some(Over { outcome: Some(outcome), .. }) => kit::badge(ui, at, outcome),
+                    _ => ui.icon(at, item.icon, accent),
+                }
+            }
+        }
+    }
+
+    fn scenarios(&self) -> Vec<(&'static str, fn(&mut Sim))> {
+        scenarios::all()
+    }
+}
