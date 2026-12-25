@@ -11,6 +11,14 @@ only the ones that matter most are repeated here.
 
 ## Island core and settings
 
+- **Moving the island with Ctrl+Alt and a drag** (after 0.3.1) says nothing while it happens: the pointer keeps
+  its arrow, and nothing in Settings or on Home tells that the gesture exists; only the README does. It starts
+  on the pill only, not on the bubble and not while a view is open. A view that is already open on hover has to
+  close first: Ctrl and Alt keep the pill from opening only when they are down before the pointer rests on it.
+  Where it is let go close to the middle of the screen's height, a panel has half the screen to open into and
+  no more. On a keyboard with AltGr, AltGr is Ctrl and Alt, so AltGr and a drag move it as well. The island
+  stays on its monitor: a drag does not take it to another one. `core/shell/mod.rs` (`on_pointer`, `moving`),
+  `core/shell/placement.rs` (`move_to`).
 - **Opacity fades the text with the glass.** It is one alpha over the whole window, so at 40% the text is dim over
   bright or busy windows. Cure: draw the glass translucent in the core and leave what is on it solid.
   `win/shell/mod.rs` (the two presents), `core/config.rs` (`opacity`). Smaller things: the wheel over the slider
@@ -505,6 +513,8 @@ no hotkeys and never take the keyboard, so none of this could be seen there.
   own, so "Start with Windows" should hold across `scoop update`.
 - A real update of Isle while a script and a question wait. A test island was quit and started again by hand, with
   an activity, an `isle ask` and a request of the plugin on it, and all three went on.
+- Moving the island with Ctrl+Alt and a drag by a real hand. The simulator moved it; a test island cannot be
+  handed a pointer with keys held, so no window has been moved this way yet.
 - Tab, Shift+Tab, Enter, Space and the arrows from a real keyboard, in a view that has it after a click or a hotkey.
   A test island was handed Tab, Left, Enter, Space and Escape with `isle debug key` and did what they ask; Shift
   cannot be held that way.

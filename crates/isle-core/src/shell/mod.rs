@@ -250,6 +250,12 @@ pub struct Island {
     hover_spent: bool,
     /// A press on the collapsed island that has not ended yet.
     press: Option<(Button, Part)>,
+    /// A press with Ctrl and Alt down that is moving the island: where on the pill, from its
+    /// top-left corner, the pointer holds it.
+    moving: Option<Vec2>,
+    /// Ctrl and Alt were down at the pointer's last word: a press would move the island, so
+    /// resting on the pill opens nothing.
+    move_keys: bool,
     /// What the wheel has turned over the collapsed island short of a whole notch.
     wheel: f32,
 
@@ -333,6 +339,8 @@ impl Island {
             hover_since: 0.0,
             hover_spent: false,
             press: None,
+            moving: None,
+            move_keys: false,
             wheel: 0.0,
             dirty: true,
             wake: None,
@@ -732,12 +740,41 @@ impl Island {
                 (open.wants_focus, open.asked) = (true, self.facts.now);
             }
         }
+        self.move_keys = e.mods.ctrl && e.mods.alt;
+        if let Some(held_at) = self.moving {
+            // It lasts while the button and both keys are down. (A release that never comes here,
+            // the mouse taken by something else, is reported by the window as a release.)
+            if self.move_keys && matches!(e.kind, PointerKind::Move | PointerKind::Wheel { .. }) {
+                let (rest, beside) = self.rest();
+                placement::move_to(&self.display, &mut self.cfg, rest.size(), beside, at - held_at);
+            } else {
+                self.moving = None;
+                // (let go on the pill: resting there is not asking for it to open)
+                self.hover_spent = true;
+                self.save_config();
+            }
+            self.set_pointer(self.ui.input.pointer);
+            self.dirty = true;
+            return;
+        }
         let input = &mut self.ui.input;
         match (e.kind, self.open.is_some()) {
             // in an open view the widgets take the input, when they are next drawn
             (PointerKind::Down(Button::Left), true) => (input.down, input.pressed, input.press_at) = (true, true, at),
             (PointerKind::Up(Button::Left), true) if input.down => (input.down, input.released) = (false, true),
             (PointerKind::Wheel { dx, dy }, true) => input.wheel = input.wheel + vec2(dx, dy),
+            // The right button is Home wherever the island is pressed: also on what resting on the
+            // pill opened a moment before the press got there.
+            (PointerKind::Down(Button::Right), true) => self.press = self.hover.map(|part| (Button::Right, part)),
+            (PointerKind::Up(Button::Right), true) => {
+                if self.press.take().is_some_and(|(button, _)| button == Button::Right) && self.hover.is_some() {
+                    self.open_view(Target::View(View::Home), true);
+                }
+            }
+            (PointerKind::Down(Button::Left), false) if self.move_keys && self.hover == Some(Part::Pill) => {
+                let rest = self.rest().0;
+                self.moving = Some(at - vec2(rest.x, rest.y));
+            }
             (PointerKind::Down(button), false) => self.press = self.hover.map(|part| (button, part)),
             (PointerKind::Up(button), false) => {
                 if let Some((_, part)) = self.press.take().filter(|&(pressed, part)| pressed == button && self.hover == Some(part)) {
@@ -845,7 +882,8 @@ impl Island {
         self.set_pointer(self.ui.input.pointer);
 
         // Views that open and close by themselves.
-        let resting = self.hover == Some(Part::Pill) && self.press.is_none() && self.open.is_none() && !self.hover_spent;
+        let resting =
+            self.hover == Some(Part::Pill) && self.press.is_none() && !self.move_keys && self.open.is_none() && !self.hover_spent;
         let opens_at = (self.cfg.behavior.expand_on_hover && resting).then_some(self.hover_since + HOVER_OPENS);
         if opens_at.is_some_and(|at| at <= now) {
             self.activate(false, false);
@@ -883,6 +921,9 @@ impl Island {
             // nothing on screen to fade from when it comes back, and nothing for the pointer to be on
             (self.main.ghost, self.bubble.ghost, self.rendered) = (None, None, None);
             (self.ui.input.pointer, self.hover, self.press) = (None, None, None);
+            if self.moving.take().is_some() {
+                self.save_config();
+            }
         }
 
         let pill = matches!(showing, Showing::Empty | Showing::Activity { presentation: Presentation::Compact, .. });
@@ -1135,12 +1176,16 @@ impl Island {
 
     // ---- shape ----
 
+    /// The glass as it is now, neither swollen nor pressed in, and the room it keeps for the bubble.
+    fn rest(&self) -> (Rect, f32) {
+        let beside = (PILL_HEIGHT + BUBBLE_GAP) * self.bubble_out.value.clamp(0.0, 1.0);
+        (Anchor::of(&self.display, &self.cfg).place(size(self.w.value.max(1.0), self.h.value.max(1.0)), beside), beside)
+    }
+
     fn geometry(&self) -> Geometry {
         let anchor = Anchor::of(&self.display, &self.cfg);
         let out = self.bubble_out.value;
-        let reach = PILL_HEIGHT + BUBBLE_GAP;
-        let beside = reach * out.clamp(0.0, 1.0);
-        let rest = anchor.place(size(self.w.value.max(1.0), self.h.value.max(1.0)), beside);
+        let (rest, beside) = self.rest();
         let k = self.swell.value;
         let rect = Rect::from_center(rest.center(), size(rest.w * k, rest.h * k));
         let radius = self.radius.value.min(rect.w / 2.0).min(rect.h / 2.0).max(0.0);

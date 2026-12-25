@@ -2,6 +2,17 @@
 
 What changed for the people who use Isle, newest first.
 
+## 0.3.2
+
+- **Move the island with the mouse.** Hold Ctrl and Alt and drag the pill: it stays where you let go. It
+  hangs from the nearer edge of the screen and aligns to the nearer side, so that what opens from it has
+  room. Let go close to a place that Settings offers (left, middle or right of the top or bottom edge) and
+  it is exactly there. While Ctrl and Alt are down, resting on the pill opens nothing.
+- **A right-click is Home on the open island too.** With "Expand on hover", the pill often opened a moment
+  before a right-click got there, and the click then did nothing. Now it opens Home from whatever is open.
+- Picking a Screen edge or an Alignment in Settings now puts the island exactly there: what a drag, or
+  `offset_x` and `offset_y` in the settings file, had added in that direction is cleared.
+
 ## 0.3.1
 
 - **Claude Code on the island.** A plugin shows what Claude Code is working on, puts its permission requests on

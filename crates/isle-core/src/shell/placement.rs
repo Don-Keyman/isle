@@ -2,7 +2,7 @@
 //! Everything here is in logical pixels relative to the monitor's top-left corner.
 
 use crate::config::{Config, HAlign, TaskbarMode, VEdge};
-use crate::geom::{rect, size, Rect, Size};
+use crate::geom::{rect, size, Rect, Size, Vec2};
 use crate::gfx::look::PILL_HEIGHT;
 use crate::sys::{DisplayInfo, Edge};
 
@@ -10,6 +10,8 @@ use crate::sys::{DisplayInfo, Edge};
 const GAP: f32 = 6.0;
 /// Gap to the side of the screen when aligned left or right.
 const SIDE: f32 = 8.0;
+/// A drag that lets go this near a place Settings offers has let go at that place.
+const SNAP: f32 = 12.0;
 
 /// Physical pixels per logical pixel: the monitor's scale times the user's size setting.
 pub fn scale(display: &DisplayInfo, cfg: &Config) -> f32 {
@@ -82,6 +84,28 @@ impl Anchor {
         let y = if self.edge == VEdge::Top { self.y } else { self.y - size.h };
         rect(x, y, size.w, size.h)
     }
+}
+
+/// Changes the placement so that a pill of this size has its top-left corner at `to`, or as
+/// near to it as the monitor allows. The island hangs from the nearer edge and aligns to the
+/// nearer side, so that what opens from it has room, and close to a place that Settings
+/// offers it is at that place.
+pub fn move_to(display: &DisplayInfo, cfg: &mut Config, pill: Size, beside: f32, to: Vec2) {
+    let tall = display.monitor.h as f32 / scale(display, cfg);
+    (cfg.placement.offset_x, cfg.placement.offset_y) = (0.0, 0.0);
+    cfg.placement.edge = if to.y + pill.h / 2.0 < tall / 2.0 { VEdge::Top } else { VEdge::Bottom };
+    let homes = [HAlign::Left, HAlign::Center, HAlign::Right].map(|align| {
+        cfg.placement.align = align;
+        (align, Anchor::of(display, cfg).place(pill, beside))
+    });
+    let [first, rest @ ..] = homes;
+    let (align, home) = rest.into_iter().fold(first, |a, b| if (b.1.x - to.x).abs() < (a.1.x - to.x).abs() { b } else { a });
+    let snap = |d: f32| if d.abs() <= SNAP { 0.0 } else { d };
+    cfg.placement.align = align;
+    (cfg.placement.offset_x, cfg.placement.offset_y) = (snap(to.x - home.x), snap(to.y - home.y));
+    // What the monitor did not allow is not kept: the next drag starts from where the island is.
+    let at = Anchor::of(display, cfg).place(pill, beside);
+    (cfg.placement.offset_x, cfg.placement.offset_y) = (at.x - home.x, at.y - home.y);
 }
 
 #[cfg(test)]
@@ -218,5 +242,47 @@ mod tests {
             r.x -= 1920;
         }
         assert_eq!(Anchor::of(&second, &Config::default()).place(PILL, 0.0), rect(880.0, 54.0, 160.0, 34.0));
+    }
+
+    #[test]
+    fn a_move_puts_the_pill_there_and_hangs_it_from_the_nearer_edge_and_side() {
+        let display = display(2560, 1440, 1.0, Some(Edge::Top), false);
+        let mut cfg = Config::default();
+        move_to(&display, &mut cfg, PILL, 0.0, Vec2 { x: 2000.0, y: 1000.0 });
+        assert_eq!((cfg.placement.edge, cfg.placement.align), (VEdge::Bottom, HAlign::Right));
+        let anchor = Anchor::of(&display, &cfg);
+        assert_eq!(anchor.place(PILL, 0.0), rect(2000.0, 1000.0, 160.0, 34.0));
+        assert_eq!(anchor.room.h, 1026.0, "what opens from it grows upward, where the room is");
+        move_to(&display, &mut cfg, PILL, 0.0, Vec2 { x: 300.0, y: 200.0 });
+        assert_eq!((cfg.placement.edge, cfg.placement.align), (VEdge::Top, HAlign::Left));
+        assert_eq!(Anchor::of(&display, &cfg).place(PILL, 0.0), rect(300.0, 200.0, 160.0, 34.0));
+    }
+
+    #[test]
+    fn close_to_a_place_that_settings_offers_it_is_at_that_place() {
+        // the reference PC again: at home the pill is at 1200, 7, in the taskbar's strip
+        let display = display(2560, 1440, 1.0, Some(Edge::Top), false);
+        let mut cfg = config(&[("placement.offset_x", 300.0.into()), ("placement.offset_y", 90.0.into())]);
+        let offsets = |cfg: &Config| (cfg.placement.offset_x, cfg.placement.offset_y);
+        move_to(&display, &mut cfg, PILL, 0.0, Vec2 { x: 1210.0, y: 15.0 });
+        assert_eq!((offsets(&cfg), cfg.placement.edge, cfg.placement.align), ((0.0, 0.0), VEdge::Top, HAlign::Center));
+        // each way by itself: taken along the strip it stays in the middle of the strip
+        move_to(&display, &mut cfg, PILL, 0.0, Vec2 { x: 1500.0, y: 3.0 });
+        assert_eq!(offsets(&cfg), (300.0, 0.0));
+        // and farther off than that it is where it was put
+        move_to(&display, &mut cfg, PILL, 0.0, Vec2 { x: 1200.0, y: 27.0 });
+        assert_eq!(offsets(&cfg), (0.0, 20.0));
+    }
+
+    #[test]
+    fn a_move_off_the_monitor_ends_at_its_edge_and_nothing_of_the_rest_is_kept() {
+        let display = display(1920, 1080, 1.0, None, false);
+        let mut cfg = Config::default();
+        move_to(&display, &mut cfg, PILL, 0.0, Vec2 { x: 5000.0, y: -300.0 });
+        assert_eq!(Anchor::of(&display, &cfg).place(PILL, 0.0), rect(1760.0, 0.0, 160.0, 34.0), "the monitor's corner");
+        assert_eq!((cfg.placement.offset_x, cfg.placement.offset_y), (8.0, -6.0), "from the right side's place to that corner");
+        // so a step back from there is a step back at once
+        move_to(&display, &mut cfg, PILL, 0.0, Vec2 { x: 1660.0, y: 100.0 });
+        assert_eq!(Anchor::of(&display, &cfg).place(PILL, 0.0), rect(1660.0, 100.0, 160.0, 34.0));
     }
 }

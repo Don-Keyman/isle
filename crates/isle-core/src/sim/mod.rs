@@ -112,6 +112,8 @@ pub struct Sim {
     /// Whether the platform hands the keyboard over when the island asks. Windows can
     /// refuse; set this to false to play that.
     pub grant_focus: bool,
+    /// The modifier keys that are down while the pointer does what it is told next.
+    pub held: Modifiers,
     commands: Vec<Command>,
     replies: Vec<(u64, Response)>,
     calls: u64,
@@ -147,6 +149,7 @@ impl Sim {
             tiles: Vec::new(),
             focused: false,
             grant_focus: true,
+            held: Modifiers::default(),
             commands: Vec::new(),
             replies: Vec::new(),
             calls: 0,
@@ -299,7 +302,7 @@ impl Sim {
     }
 
     fn pointer(&mut self, kind: PointerKind, x: f32, y: f32) {
-        self.send(SysEvent::Pointer(PointerEvent { kind, pos: vec2(x, y), mods: Modifiers::default() }));
+        self.send(SysEvent::Pointer(PointerEvent { kind, pos: vec2(x, y), mods: self.held }));
     }
 
     /// Moves the pointer to a point on the monitor, in physical pixels.

@@ -222,6 +222,22 @@ fn get(sim: &mut Sim, path: &str) -> Value {
 }
 
 #[test]
+fn picking_an_edge_or_a_side_puts_the_island_there_whatever_a_drag_added() {
+    let mut sim = Sim::new().with_modules(&[clock::new]);
+    sim.run(0.3);
+    for (path, value) in [("placement.offset_x", 220.0), ("placement.offset_y", 90.0)] {
+        assert!(sim.ipc("shell", "config.set", json!({ "path": path, "value": value })).ok);
+    }
+    open_settings(&mut sim);
+    let lines = general_lines();
+    click(&mut sim, choice_x(2, 1), row_y(&lines, |row| *row == Setting::Edge));
+    assert_eq!(get(&mut sim, "placement.edge"), "bottom");
+    assert_eq!((get(&mut sim, "placement.offset_x"), get(&mut sim, "placement.offset_y")), (json!(220.0), json!(0.0)), "up and down is the edge's");
+    click(&mut sim, choice_x(3, 0), row_y(&lines, |row| *row == Setting::Align));
+    assert_eq!((get(&mut sim, "placement.align"), get(&mut sim, "placement.offset_x")), (json!("left"), json!(0.0)));
+}
+
+#[test]
 fn every_control_of_general_writes_the_setting_it_names() {
     let mut sim = settings(&[clock::new]);
     let lines = general_lines();

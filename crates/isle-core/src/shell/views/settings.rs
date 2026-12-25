@@ -292,12 +292,13 @@ fn general(ui: &mut Ui, host: &mut Host, area: Rect) {
             }
             Setting::Edge => {
                 if let Some(edge) = choice(ui, "edge", row, "Screen edge", &EDGES, config.placement.edge) {
-                    host.edit(move |config| config.placement.edge = edge);
+                    // (picking a place is going there: what a drag or the file added to it is over)
+                    host.edit(move |config| (config.placement.edge, config.placement.offset_y) = (edge, 0.0));
                 }
             }
             Setting::Align => {
                 if let Some(align) = choice(ui, "align", row, "Alignment", &ALIGNS, config.placement.align) {
-                    host.edit(move |config| config.placement.align = align);
+                    host.edit(move |config| (config.placement.align, config.placement.offset_x) = (align, 0.0));
                 }
             }
             Setting::Taskbar => {

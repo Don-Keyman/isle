@@ -1156,6 +1156,116 @@ fn a_view_that_is_refused_the_keyboard_closes_like_one_that_never_asked() {
 }
 
 #[test]
+fn a_right_click_is_home_also_on_what_resting_on_the_pill_has_just_opened() {
+    let mut sim = sim();
+    set(&mut sim, "behavior.expand_on_hover", json!(true));
+    sim.run(0.5);
+    let at = sim.pill_center();
+    // the pointer arrives, and the press comes a moment after the pill has opened by itself
+    sim.move_to(at.x, at.y);
+    sim.run(0.3);
+    assert_eq!(view(&mut sim).as_deref(), Some("probe"));
+    sim.right_click(at.x, at.y);
+    assert_eq!(view(&mut sim).as_deref(), Some("home"));
+    assert!(sim.update().wants_focus, "by the user's own hand, as on the pill");
+    // on Home itself it changes nothing, and a press that ends off the island is no click
+    sim.right_click(at.x, at.y);
+    assert_eq!(view(&mut sim).as_deref(), Some("home"));
+    sim.key(Key::Escape);
+    sim.leave();
+    sim.run(0.5);
+    sim.click_pill();
+    assert_eq!(view(&mut sim).as_deref(), Some("probe"));
+    sim.move_to(at.x, at.y);
+    sim.send(SysEvent::Pointer(PointerEvent { kind: PointerKind::Down(Button::Right), pos: at, mods: Modifiers::default() }));
+    sim.send(SysEvent::Pointer(PointerEvent { kind: PointerKind::Up(Button::Right), pos: vec2(at.x, at.y + 900.0), mods: Modifiers::default() }));
+    assert_eq!(view(&mut sim).as_deref(), Some("probe"));
+}
+
+const MOVE_KEYS: Modifiers = Modifiers { ctrl: true, alt: true, shift: false, win: false };
+
+/// The same place, give or take the pixel that a swollen pill's edges round to.
+fn near(a: Vec2, b: Vec2) -> bool {
+    (a - b).length() < 1.5
+}
+
+#[test]
+fn with_ctrl_and_alt_down_a_drag_moves_the_island_and_where_it_is_let_go_is_saved() {
+    let dir = temp_dir("drag");
+    let path = dir.join("config.json");
+    let on_disk = || std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<Config>(&text).ok());
+    let mut sim = idle_sim().with_env(Env { config_path: Some(path.clone()), ..Env::default() });
+    set(&mut sim, "behavior.expand_on_hover", json!(true));
+    sim.run(0.5);
+    let home = sim.pill_center();
+    let far = vec2(home.x + 300.0, home.y + 200.0);
+
+    // without the keys, a press that wanders off is a press that wandered off
+    sim.press(home.x, home.y);
+    sim.move_to(far.x, far.y);
+    sim.release(far.x, far.y);
+    sim.run(0.5);
+    assert!(near(sim.pill_center(), home) && view(&mut sim).is_none(), "{:?}", sim.pill_center());
+
+    // with them, resting on the pill opens nothing: a press is about to move it
+    sim.held = MOVE_KEYS;
+    sim.move_to(home.x, home.y);
+    sim.run(1.0);
+    assert_eq!(view(&mut sim), None);
+    sim.press(home.x, home.y);
+    sim.move_to(home.x + 100.0, home.y + 50.0);
+    sim.move_to(far.x, far.y);
+    sim.run(0.5);
+    assert!(near(sim.pill_center(), far), "the pill is under the pointer, where it was taken: {:?}", sim.pill_center());
+    assert_eq!(on_disk().unwrap().placement.offset_x, 0.0, "nothing is written on the way");
+    sim.release(far.x, far.y);
+    let saved = on_disk().unwrap().placement;
+    assert_eq!((saved.offset_x, saved.offset_y), (300.0, 200.0), "letting go writes the place");
+
+    // letting go is not a click, and staying there afterwards is not resting there
+    sim.held = Modifiers::default();
+    sim.move_to(far.x + 1.0, far.y);
+    sim.run(1.0);
+    assert!(near(sim.pill_center(), far) && view(&mut sim).is_none(), "{:?}", sim.pill_center());
+    sim.leave();
+    sim.run(0.2);
+    sim.move_to(far.x, far.y);
+    sim.run(0.5);
+    assert_eq!(view(&mut sim).as_deref(), Some("home"), "off the pill and back, it opens as ever");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_drag_of_the_island_ends_when_a_key_is_let_go_or_the_mouse_is_taken_away() {
+    let mut sim = idle_sim();
+    sim.run(0.5);
+    let home = sim.pill_center();
+    sim.held = MOVE_KEYS;
+    sim.press(home.x, home.y);
+    sim.move_to(home.x + 100.0, home.y);
+    // a key let go: the next the pointer says ends it, and moves nothing
+    sim.held = Modifiers::default();
+    sim.move_to(home.x + 500.0, home.y + 300.0);
+    sim.move_to(home.x + 600.0, home.y + 300.0);
+    sim.run(0.3);
+    assert!(near(sim.pill_center(), vec2(home.x + 100.0, home.y)), "{:?}", sim.pill_center());
+    // and the release that follows, back on the pill, is no click
+    sim.release(home.x + 100.0, home.y);
+    sim.run(0.5);
+    assert_eq!(view(&mut sim), None);
+
+    // the mouse taken by something else comes from the window as a release and a leave
+    sim.held = MOVE_KEYS;
+    sim.press(home.x + 100.0, home.y);
+    sim.move_to(home.x + 200.0, home.y);
+    sim.release(home.x + 200.0, home.y);
+    sim.leave();
+    sim.move_to(home.x + 900.0, home.y);
+    sim.run(0.3);
+    assert!(near(sim.pill_center(), vec2(home.x + 200.0, home.y)), "{:?}", sim.pill_center());
+}
+
+#[test]
 fn with_open_on_hover_resting_on_the_pill_opens_and_leaving_closes() {
     let mut sim = idle_sim();
     set(&mut sim, "behavior.expand_on_hover", json!(true));

@@ -92,10 +92,13 @@ To update, quit Isle, replace both programs and start it again. Your settings st
 
 - **Click** the pill to open what it shows, or Home if there is nothing to open. Click elsewhere or
   press Escape to close it.
-- **Right-click** the pill for Home.
+- **Right-click** the island for Home: the pill, or what has opened from it.
 - **Turn the wheel** over the pill to switch between the things that are going on.
 - **Click the bubble** to bring what it shows into the pill.
 - **Drag files** onto the island to park them on the shelf.
+- **Hold Ctrl and Alt and drag** the pill to move the island. It stays where you let go. Let go close to
+  the left, the middle or the right of the top or bottom edge and it is exactly there, as if you had
+  picked that place in Settings.
 
 What you pick with the wheel or the bubble stays in the pill until it is over, or until something more
 urgent than it begins. What was going on already when you picked does not push it aside.
@@ -127,10 +130,10 @@ If the island is gone:
   with Settings. The menu of the tray icon stays visible: right-click the icon and switch it off there. Or in
   Command Prompt:
   `isle call shell config.set "{\"path\":\"behavior.exclude_from_capture\",\"value\":false}"`
-- If offsets in the settings file have moved it off the screen, quit Isle, set `offset_x` and
-  `offset_y` under `placement` to 0 and start it again. Settings itself has no offsets. With more than one
-  monitor, `monitor` beside them says which one the island is on: `"primary"`, or `"pointer"` for the one the
-  pointer is on.
+- If it is somewhere you do not want it, pick a Screen edge and an Alignment in Settings: that puts it
+  exactly there, whatever a drag or the settings file (`offset_x` and `offset_y` under `placement`) had
+  added. It cannot be taken off the monitor. With more than one monitor, `monitor` beside the offsets says
+  which one the island is on: `"primary"`, or `"pointer"` for the one the pointer is on.
 
 ## Modules
 
