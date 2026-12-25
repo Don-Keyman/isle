@@ -231,13 +231,14 @@ Every call gets one. Through `&Cx` you can read; through `&mut Cx` you can also 
 | `cx.data_dir` | Where to keep files that must outlive a restart. `None` in tests unless they set it. |
 | `cx.visible` | The island is on screen (no fullscreen app, not locked, not hidden by the idle style). |
 | `cx.home_open` | Home is open, so your tile is on screen. |
+| `cx.any_view_open` | A view is open, whoever's it is: Home, Settings, your expanded view or another module's. |
 | `cx.view` | The key your expanded view is open with, while it is open. |
 
 | Ask | |
 |---|---|
 | `cx.send(Command::..)` | Hands a command to the platform: `SetVolume`, `OpenPath`, `PlaySound`, `Media { .. }`, ... (all of `sys::Command`). |
 | `cx.wake_in(secs)`, `cx.wake_at(time)` | Asks for one `tick`. The earliest request stands and the tick uses it up: in `tick`, ask again for whatever is still ahead. |
-| `cx.open(key)` | Opens your expanded view: `draw(key, Presentation::Expanded, ..)`. |
+| `cx.open(key)` | Opens your expanded view: `draw(key, Presentation::Expanded, ..)`. It takes the place of whatever view is open: where the user did not ask for yours, look at `cx.any_view_open` first. |
 | `cx.close()` | Closes whatever view is open: yours, another module's, Home or Settings. Outside your own view's `draw`, look at `cx.view` first (`if cx.view.is_some()`), or you close something the user is in. |
 
 In `draw` the same context is `ui.cx`, and `ui.send`, `ui.open` and `ui.close` are
@@ -411,12 +412,12 @@ Layout is plain rectangles: cut `ui.rect()` up with `Rect`'s `inset`, `inset_xy`
 | `ui.button(id, rect, label) -> bool` | A text button. True when clicked. |
 | `ui.icon_button(id, rect, icon) -> bool` | A round button that is only its icon until the pointer is over it. |
 | `ui.toggle(id, rect, &mut on) -> bool` | A switch at the right end of `rect`; all of `rect` is the click target, so give it the row and draw the row's label first. True when flipped. |
-| `ui.slider(id, rect, &mut value) -> bool` | 0 to 1; drag, or wheel over it (not inside a `ui.scroll`: there the wheel scrolls). True on every frame in which the user changed the value. While it is dragged it shows where the pointer is, so a late echo from a provider does not fight the hand. |
+| `ui.slider(id, rect, &mut value) -> bool` | 0 to 1; drag, or wheel over it (not inside a `ui.scroll`: there the wheel scrolls), 5% a notch. Under the [keyboard's mark](#the-keyboard-in-a-view) Left and Right move it by as much, Home and End to its ends. True on every frame in which the user changed the value. While it is dragged it shows where the pointer is, so a late echo from a provider does not fight the hand. |
 | `ui.segmented(id, rect, &["A", "B"], &mut selected) -> bool` | One of a few. True when another is picked. |
 | `ui.progress_bar(rect, fraction, color)` | A bar as tall as `rect`. For the expanded view; in the pill, progress is the edge. |
 | `ui.ring(rect, fraction, color)` | A ring filled clockwise from the top. |
-| `ui.scroll(id, rect, content_height, \|ui\| ..)` | A box that scrolls with the wheel. Inside, `ui.rect()` is the content's box, already moved: lay out from its top as if nothing scrolled. `ui::rows(ui.rect(), 40.0, n)` gives the rows of a list. The wheel over the box belongs to the box, also while its content fits: a slider inside it cannot be turned with the wheel, and `ui.input().wheel.y` reads 0 there. |
-| `ui.interact(id, rect) -> Response` | A click target of your own drawing: `hovered`, `pressed`, `clicked`, `dragged`. |
+| `ui.scroll(id, rect, content_height, \|ui\| ..)` | A box that scrolls with the wheel. Inside, `ui.rect()` is the content's box, already moved: lay out from its top as if nothing scrolled. `ui::rows(ui.rect(), 40.0, n)` gives the rows of a list. The wheel over the box belongs to the box, also while its content fits: a slider inside it cannot be turned with the wheel, and `ui.input().wheel.y` reads 0 there. A control in it that the keyboard's mark comes to, or that a key works, is brought into sight. |
+| `ui.interact(id, rect) -> Response` | A click target of your own drawing: `hovered`, `pressed`, `clicked`, `dragged`. The keyboard's mark is drawn on it as on a tile; `interact_with_radius(id, rect, radius)` where your shape has other corners. |
 | `ui.child(rect, \|ui\| ..)`, `ui.scope(id, \|ui\| ..)`, `ui.layer(bounds, opacity, scale, \|ui\| ..)` | A sub-box; a namespace for ids; a group faded or scaled as one. |
 
 For what the widgets do not cover (spectrum bars, a sparkline), draw on `ui.canvas()`
@@ -460,6 +461,8 @@ tile: Home's tiles are in a scroll box, and the wheel over a scroll box is the b
 `released`, `wheel`, and `keys` (key presses since the last frame, with modifiers, a held
 key's repeats among them; Escape never arrives in your view, it closes the view). Keys
 come only while the view has the keyboard: see [your view](#the-pipe-hotkeys-clicks-and-views).
+Tab never arrives either, and a few keys not while a control is marked: see
+[the keyboard in a view](#the-keyboard-in-a-view).
 
 **Dragging something out** (files, to another app): `Response::dragged` is true once
 per press, when the pointer has moved more than 4 px with the button held. That is the
@@ -477,6 +480,45 @@ if item.dragged {
 
 Files dragged onto the island arrive as `SysEvent::Drag` (`Enter`, `Over`, `Leave`,
 `Drop`, with the paths) in `event`, like any other event.
+
+### The keyboard in a view
+
+In a view that has the keyboard, Tab goes from control to control and Shift+Tab back, in
+the order the controls are drawn; after the last comes the first. The control it is on
+carries a mark: a ring in ink, in the control's own shape. Enter or Space clicks the
+marked control. It reports `clicked` in that frame exactly as after a click of the mouse,
+so a button returns true and a switch flips. A marked slider moves with Left and Right,
+and to its ends with Home and End. The mark appears with the first Tab, goes when a mouse
+button is pressed (who works with the mouse never sees it), and is forgotten when the
+view closes or another takes its place.
+
+The kit does all of this. Every widget that can be clicked is a stop, and so is every
+`ui.interact`, in your view and in your Home tile alike: a module has nothing to add.
+What it can get wrong:
+
+- **The order is the order of drawing.** Draw the controls as they are read, row by row.
+- **A control drawn only under the pointer is no stop.** Nobody reaches it with keys.
+  Draw it always, or offer the same in another way.
+- **A list that draws only the rows in sight** draws one row more above and below (the
+  shelf does). Tab goes on to a row only if the last frame drew it, and `ui.scroll` then
+  brings it into sight.
+- **`ui.interact` draws the mark along the inside of `rect`**, with a tile's corners.
+  Call it after drawing what would cover that edge, as the tile in the example above
+  does, and use `ui.interact_with_radius` for a shape with other corners.
+- **The mark needs a little room.** On a tile or a button it lies inside the widget.
+  Around a switch it is 4 px larger than the track on every side, so it reaches 4 px
+  past the right end of the `rect` you gave. On a slider it is a pill as long as `rect`
+  and 20 px high; with the knob at an end of the track it gives way to the knob and
+  reaches 2 px past that end (24 px high and 4 px past while the pointer is on the
+  slider). A `ui.scroll` and a `ui.layer` cut whatever reaches out of them.
+- **The keys of the mark do not reach you.** Tab, with or without Shift, never arrives
+  in `ui.input().keys`. Enter, Space, Left, Right, Home and End do not arrive while a
+  control is marked, and arrive as before while none is. A key pressed with Ctrl, Alt or
+  Win held always arrives. So a view may give Enter or the arrows a meaning of its own,
+  as long as nobody needs it who goes through the view with Tab.
+
+`isle-sim shell-keyboard <dir>` shows the mark on every kind of control. In a test,
+`sim.key(Key::Tab)` and `sim.key(Key::Enter)` do what the keys do on the island.
 
 ### Animation
 
@@ -569,7 +611,8 @@ You can close it with `ui.close()`. Otherwise how it closes depends on how it op
 
 - Opened by the user's hand (a click on the island, a hotkey, and so also your
   `cx.open` in `click` or in `event` for a `SysEvent::Hotkey`), it takes the keyboard. It
-  stays until Escape or a click anywhere else, and `ui.input().keys` has what is typed.
+  stays until Escape or a click anywhere else, `ui.input().keys` has what is typed, and
+  Tab goes through its controls ([the keyboard in a view](#the-keyboard-in-a-view)).
 - Opened any other way (your `cx.open` for a provider's event or a request over the
   pipe, or the "open on hover" setting), it takes no keyboard, so that it never steals
   it from what the user is doing. No keys arrive. It closes 0.4 s after the pointer has
@@ -613,6 +656,8 @@ While a view says `true`:
   The view decides what it means (to stop waiting, say); the next press of Escape, with
   nothing waiting, closes the view as always. A press: what a held Escape repeats closes
   nothing, so the key that ended the wait can stay down.
+- Every other key arrives in `ui.input().keys` too, Tab, Enter and Space among them: the
+  keyboard's mark stays where it is and presses nothing until the reading is over.
 
 The last call stands, so a view that says it on every frame needs nothing else. Whatever
 was said last, the reading is over, and the hotkeys the settings name are registered
@@ -649,8 +694,8 @@ assert_eq!(out.nav, Some(Nav::Open("timer".into())));     // or Some(Nav::Close)
 ```
 
 (`WALL` is any `WallClock`: `crate::sim::START` is 9:41:00 on Thursday 2026-12-24.
-Inside the closure you can set `cx.visible`, `cx.home_open` and `cx.view` to play those
-states.)
+Inside the closure you can set `cx.visible`, `cx.home_open`, `cx.any_view_open` and `cx.view`
+to play those states.)
 
 Everything else goes through `sim::Sim`, which is the whole island with a pretend
 platform around it: a display like the reference PC's (2560 x 1440, taskbar on top), a
@@ -681,7 +726,7 @@ assert!(!sim.update().redraw, "nothing asked to be drawn, the island is asleep a
 | `sim.move_to(x, y)`, `click`, `press`, `release`, `right_click`, `wheel(x, y, dy)`, `leave()` | The pointer, in physical pixels on the monitor. `sim.click_pill()` clicks the middle of the pill; `sim.pill_center()` says where that is. |
 | `sim.tile_center("<module id>") -> Option<Vec2>` | The middle of that module's tile on Home, in the same pixels, as Home drew it in the last frame. Use it instead of working out where Home puts a tile: that depends on every other module's. `None` unless Home is open and the spot can be clicked: not for a module that is off or has no tile, not where the tile is scrolled out of the panel, and not while the glass is still growing toward it (open Home, then `sim.run(1.0)`). For a control inside the tile, add your own offsets from the middle, times `sim.state()["scale"]`: a tile is 184 x 80 logical pixels, or 380 x 80. |
 | `sim.click_tile("<module id>") -> bool` | Clicks that spot. It is the middle of the tile, so a control the tile has there takes the click. `false`, and no click, where `tile_center` has none. |
-| `sim.key(Key::..)` | A key press and release. As on Windows it arrives only while a view holds the keyboard (`sim.state()["focus"]` is `"held"`, as in a view opened with `sim.click_pill()`; which views hold it is under [your view](#the-pipe-hotkeys-clicks-and-views)). At any other time it does nothing. |
+| `sim.key(Key::..)` | A key press and release. As on Windows it arrives only while a view holds the keyboard (`sim.state()["focus"]` is `"held"`, as in a view opened with `sim.click_pill()`; which views hold it is under [your view](#the-pipe-hotkeys-clicks-and-views)). At any other time it does nothing. No modifier is held: for Shift+Tab, check `focus` and send the `SysEvent::Key` yourself, with its `mods`. |
 | `sim.state() -> Value` | What `isle call shell state` prints: `visible`; `presentation` (`idle`, `compact`, `banner`, `expanded`) and `owner` of the main glass (`{module, key}` for an activity or a module's view, `{view}` with `home` or `settings` for the island's own views, null for the empty pill); `bubble` (`{module, key}`); `view` (`home`, `settings`, or the id of the module whose view is open, and then `owner.key` is the key it is open with); `focus` (`none`, `wanted`, `held`); `activities` (each with `module`, `key`, `kind`, `form`, `priority`, `progress`, `busy`, `expandable` and its `role`: `pill`, `primary`, `bubble` or `waiting`); `glass` and `bubble_glass` (`{x, y, w, h}` in physical pixels on the monitor); `scale`; `needs`. |
 | `sim.commands()` | The `Command`s issued since the last call. |
 | `sim.update()` | What the island told the platform in its last update: `visible`, `redraw`, `animating`, `next_wake`, `wants_focus`. Every call that delivers something (`send`, `ipc`, `state`, the pointer and keys) runs an update of its own, so read this straight after the `run` or `advance` you mean. |
@@ -812,6 +857,9 @@ the rest).
   key still exists there.
 - Draw inside `ui.rect()` at the size you measured; the island does the fades and the
   growing. Never draw a progress bar in the pill: set `progress`.
+- Tab reaches every control of a view unless the view prevents it: show no control only
+  under the pointer, and draw the controls in the order they are read
+  ([the keyboard in a view](#the-keyboard-in-a-view)).
 - Titles from outside (track names, window titles, file names) can be empty, 300
   characters long, or in any script. In the pill use `ui.marquee` and cap the width in
   `measure`; elsewhere a `label` ellipsizes. Images can be any size: `ui.image` scales.

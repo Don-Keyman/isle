@@ -262,6 +262,8 @@ pub struct Cx<'a> {
     pub visible: bool,
     /// Home is open, so the module's tile, if it has one, is on screen.
     pub home_open: bool,
+    /// A view is open, whoever's it is: Home, Settings, or the expanded view of this module or of another.
+    pub any_view_open: bool,
     /// The key the module's expanded view is open with, while it is open.
     pub view: Option<&'a str>,
     pub(crate) meta: &'static ModuleMeta,
@@ -347,6 +349,7 @@ impl<'a> Cx<'a> {
             data_dir: self.data_dir,
             visible: self.visible,
             home_open: self.home_open,
+            any_view_open: self.any_view_open,
             view: self.view,
             meta: self.meta,
             out: self.out,
@@ -436,7 +439,7 @@ pub(crate) mod testing {
     /// the island then shows, use `Sim`.
     pub fn with_cx<R>(meta: &'static ModuleMeta, config: &Config, now: f64, wall: WallClock, f: impl FnOnce(&mut Cx) -> R) -> (R, Outbox) {
         let mut out = Outbox::default();
-        let mut cx = Cx { now, wall, config, data_dir: None, visible: true, home_open: false, view: None, meta, out: &mut out };
+        let mut cx = Cx { now, wall, config, data_dir: None, visible: true, home_open: false, any_view_open: false, view: None, meta, out: &mut out };
         let result = f(&mut cx);
         (result, out)
     }

@@ -20,12 +20,14 @@ use std::path::PathBuf;
 
 /// Every scenario of the views, by name.
 pub fn all() -> Vec<(&'static str, Scenario)> {
-    let list: [(&'static str, Scenario); 15] = [
+    let list: [(&'static str, Scenario); 17] = [
         ("home", |sim| home(sim, 1.0)),
         ("home-150", |sim| home(sim, 1.5)),
         ("home-tiles", home_tile),
         ("home-grid", |sim| home_grid(sim, 1.0)),
         ("home-grid-150", |sim| home_grid(sim, 1.5)),
+        ("keyboard", |sim| keyboard(sim, 1.0)),
+        ("keyboard-150", |sim| keyboard(sim, 1.5)),
         ("settings-general", |sim| general(sim, 1.0)),
         ("settings-general-150", |sim| general(sim, 1.5)),
         ("settings-modules", |sim| modules(sim, 1.0)),
@@ -181,6 +183,87 @@ fn home_grid(sim: &mut Sim, scale: f32) {
     sim.wheel(middle.x, middle.y, -100.0);
     sim.run(0.6);
     sim.snap("the end of the grid");
+}
+
+/// The keyboard on Home, in a module's view and in Settings: where Tab puts its mark, what
+/// the mark looks like on each kind of control, what Enter, Space and the arrows do there,
+/// a control below the fold coming into sight, and the mark gone with a press of the mouse.
+/// `isle-sim shell-keyboard <dir>`.
+fn keyboard(sim: &mut Sim, scale: f32) {
+    stage(sim, &[clock::new, demo::new, standin::<0>, standin::<1>], scale);
+    sim.enable("demo");
+    sim.ipc("demo", "tile", json!({ "span": 1 }));
+    sim.ipc("demo", "start", json!({ "key": "a", "title": "Every widget", "progress": 0.4, "expandable": true }));
+    sim.run(0.5);
+    // a key, with what is held as `chord` takes it, and a picture of what it did
+    let key = |sim: &mut Sim, key: Key, held: &str, label: &str| {
+        chord(sim, key, held);
+        sim.snap(label);
+    };
+    let keys = |sim: &mut Sim, key: Key, times: usize| (0..times).for_each(|_| chord(sim, key, ""));
+
+    // (every view here is opened by hand: one that nobody has clicked gets no keys)
+    let at = sim.pill_center();
+    sim.right_click(at.x, at.y);
+    sim.run(0.8);
+    sim.snap("Home: no mark before a key asks for one");
+    key(sim, Key::Tab, "", "Tab: the gear, which is drawn first");
+    key(sim, Key::Tab, "", "Tab: the slider in a tile");
+    keys(sim, Key::Right, 2);
+    key(sim, Key::Right, "", "Right, three times");
+    key(sim, Key::Tab, "", "Tab: the tile around it");
+    key(sim, Key::Tab, "", "Tab: the tile beside it");
+    key(sim, Key::Tab, "", "Tab: the one below");
+    key(sim, Key::Space, "", "Space: its view, and the mark stays behind");
+    sim.key(Key::Escape);
+    sim.run(0.8);
+
+    // the demo module's view has one of every widget
+    sim.click_pill();
+    sim.run(0.8);
+    key(sim, Key::Tab, "", "a module's view. Tab: its slider");
+    key(sim, Key::End, "", "End");
+    key(sim, Key::Tab, "", "Tab: a switch");
+    key(sim, Key::Space, "", "Space: on");
+    keys(sim, Key::Tab, 1);
+    key(sim, Key::Tab, "", "Tab, twice: the second of three choices");
+    key(sim, Key::Enter, "", "Enter: picked");
+    keys(sim, Key::Tab, 1);
+    key(sim, Key::Tab, "", "Tab, twice: a round button");
+    key(sim, Key::Tab, "", "Tab: a button");
+    key(sim, Key::Tab, "s", "Shift+Tab: back");
+    sim.key(Key::Escape);
+    sim.run(0.8);
+
+    let at = sim.pill_center();
+    sim.right_click(at.x, at.y);
+    sim.run(0.8);
+    keys(sim, Key::Tab, 1);
+    key(sim, Key::Enter, "", "Enter on Home's gear: Settings, and no mark comes along");
+    key(sim, Key::Tab, "s", "Shift+Tab: the last control of the page, brought into sight");
+    (0..3).for_each(|_| chord(sim, Key::Tab, "s"));
+    key(sim, Key::Space, "", "three up, and Space: on");
+    // (round by the end of the page to its top: the chevron, General, Modules)
+    keys(sim, Key::Tab, 6);
+    key(sim, Key::Enter, "", "Tab on to the tab of Modules, and Enter: the page, with the mark where it was");
+    keys(sim, Key::Tab, 5);
+    sim.snap("Tab on, past the tabs and a module, to a row that has options");
+    key(sim, Key::Enter, "", "Enter: they open under it");
+    keys(sim, Key::Tab, 2);
+    key(sim, Key::Tab, "", "Tab on, past its switch and an option, to a slider");
+    keys(sim, Key::Left, 1);
+    key(sim, Key::Left, "", "Left, twice: two steps down");
+    // (the title: nothing there to click)
+    click(sim, 260.0, 36.0);
+    sim.snap("a press of the mouse: the mark is gone");
+
+    let (x, y) = tab(2);
+    click(sim, x, y);
+    keys(sim, Key::Tab, 5);
+    key(sim, Key::Tab, "", "Shortcuts. Tab, six times: the first row");
+    key(sim, Key::Enter, "", "Enter: it waits for keys");
+    key(sim, Key::Tab, "", "while it waits Tab is a key like any other, and no shortcut");
+    key(sim, Key::Escape, "", "Escape: nothing waits, and the mark is where it was");
 }
 
 /// The clock and twelve stand-ins, tiles of one and of both columns mixed.

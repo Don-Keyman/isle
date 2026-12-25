@@ -12,6 +12,9 @@ The `isle` command and scripts reach the island through a named pipe, `\\.\pipe\
 - Such a program can post, list and clear activities, start, list and cancel timers, open and close Home and Settings,
   read and change every setting (also switch modules on and off, and "Keep out of recordings and streams"), ask what
   kind of thing is on the island, and quit it.
+- It can put up to three buttons with texts of its own on an activity and learn which one you clicked. The island
+  does nothing else with the click: what follows from it is up to that program. Nothing on the island says which
+  program asks, and any program of your account can change a question that is up or collect its answer.
 - It can also have the island save a picture of itself as a PNG in any place your account may write to; a file that is
   there is replaced. The picture shows what the island shows. With Home open that can include the start of what
   you copied last, or the name of what is playing.

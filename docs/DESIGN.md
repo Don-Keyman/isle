@@ -131,7 +131,8 @@ primary activity. Escape or click-away = collapse. Files dragged onto it = shelf
 
 ### Live Activities (the flagship)
 
-`isle activity start|update|end`, `isle notify`, `isle run -- <command>` (wraps any
+`isle activity start|update|end`, `isle notify`, `isle ask` (a question with up to three
+buttons: prints the label of the one that is clicked), `isle run -- <command>` (wraps any
 command: elapsed time while it runs, success or failure when it ends) and `isle pipe`
 (reads stdin, turns any `NN%` it sees into progress). All of it is JSON lines over
 `\\.\pipe\isle-<session>`, so scripts can skip the CLI. Automatic capture covers what

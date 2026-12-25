@@ -3,8 +3,10 @@
 //!   isle-sim list                       the scenarios, one per line
 //!   isle-sim <scenario|all> <out dir>   runs them and writes <out dir>/<scenario>.png for each;
 //!                                       a module id runs all of that module's (`isle-sim clock out`)
+//!   isle-sim film <clip> <out dir>      runs a clip of the README and writes its frames, 30 to the
+//!                                       second, as <out dir>/<clip>/0001.png and so on
 
-use isle_core::sim::scenarios;
+use isle_core::sim::{clips, scenarios};
 use std::path::Path;
 use std::process::exit;
 
@@ -21,6 +23,21 @@ fn main() {
     let all = scenarios::all();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["list"] => all.iter().for_each(|(name, _)| println!("{name}")),
+        ["film", which, dir] => {
+            let clips = clips::all();
+            let Some((name, clip)) = clips.iter().find(|(name, _)| *name == which) else {
+                let names: Vec<_> = clips.iter().map(|(name, _)| *name).collect();
+                eprintln!("isle-sim: no clip called {which}. There are {}.", names.join(", "));
+                exit(2);
+            };
+            match clips::film(name, *clip, Path::new(dir)) {
+                Ok(frames) => println!("{}: {frames} frames", Path::new(dir).join(name).display()),
+                Err(e) => {
+                    eprintln!("isle-sim: {name}: {e}");
+                    exit(1);
+                }
+            }
+        }
         [which, dir] => {
             let wanted = |name: &str| which == "all" || name == which || name.strip_prefix(which).is_some_and(|rest| rest.starts_with('-'));
             let chosen: Vec<_> = all.iter().filter(|(name, _)| wanted(name)).collect();
@@ -41,7 +58,7 @@ fn main() {
             exit(failed as i32);
         }
         _ => {
-            eprintln!("usage: isle-sim list\n       isle-sim <scenario|all> <out dir>");
+            eprintln!("usage: isle-sim list\n       isle-sim <scenario|all> <out dir>\n       isle-sim film <clip> <out dir>");
             exit(2);
         }
     }

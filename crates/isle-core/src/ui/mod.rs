@@ -28,6 +28,10 @@
 //! - **Input** reaches widgets only in an open view (`Presentation::Expanded`) and in Home
 //!   tiles. In the pill, the bubble and banners widgets draw but nothing can be clicked.
 //!   The first widget drawn where a press began takes it.
+//! - **The keyboard** works every clickable widget of an open view, and the module does
+//!   nothing for it: Tab and Shift+Tab move a mark through them in the order they are
+//!   drawn, Enter and Space click the marked one, the arrows move a marked slider. Those
+//!   keys are the mark's and are not among [`Input::keys`].
 //! - **Animation**: [`Ui::animate`] is a spring per id. Anything else that moves for a
 //!   moment (a spinner) asks for the next frame with [`Ui::request_frame`]. Something that
 //!   changes later (a countdown), or that moves for as long as it shows and need not do so
@@ -44,7 +48,7 @@ use crate::geom::{Rect, Size, Vec2};
 use crate::gfx::{look, Canvas, TextStyle, Weight};
 use crate::modules::Cx;
 use crate::spring::Spring;
-use crate::sys::{Command, KeyEvent};
+use crate::sys::{Command, Key, KeyEvent};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -143,10 +147,12 @@ pub struct Input {
     /// Wheel notches since the last frame; positive y = rolled away from the user. A widget
     /// that scrolls takes them, so later widgets see none.
     pub wheel: Vec2,
-    /// Keys that went down since the last frame, auto-repeats included. Escape is not
-    /// among them as a rule: it closes the view. The exception is one of the island's own
-    /// views while it reads key combinations (`Host::capture_keys`): there Escape arrives
-    /// like any other key, and closes nothing.
+    /// Keys that went down since the last frame, auto-repeats included. Not the ones the
+    /// keyboard's mark takes: Tab always, and Enter, Space, Left, Right, Home and End
+    /// while a control is marked. Escape is not among them as a rule either: it closes
+    /// the view. The exception is one of the island's own views while it reads key
+    /// combinations (`Host::capture_keys`): there every key arrives, Escape and Tab like
+    /// any other, and closes or marks nothing.
     pub keys: Vec<KeyEvent>,
 }
 
@@ -161,7 +167,7 @@ pub struct Response {
     pub hovered: bool,
     /// A press that began on it is still held.
     pub pressed: bool,
-    /// Pressed and released on it.
+    /// Pressed and released on it, or Enter or Space went down while the keyboard's mark was on it.
     pub clicked: bool,
     /// True once per press: the pointer has moved a few pixels with the button held. This is
     /// the moment to send `Command::StartDrag` for something that can be dragged out.
@@ -171,6 +177,8 @@ pub struct Response {
 
 /// How far a held pointer moves before the press counts as a drag (the Windows default).
 const DRAG_SLOP: f32 = 4.0;
+/// How thick the keyboard's mark is drawn.
+const MARK: f32 = 2.0;
 
 /// What widgets remember between frames. One per island.
 #[derive(Default)]
@@ -180,6 +188,19 @@ pub(crate) struct UiState {
     active: Option<Id>,
     /// That press has already been reported as a drag.
     dragged: bool,
+    /// The control the keyboard's mark is on: where Tab has put it. A press of the mouse
+    /// takes it away again, so that who works with the mouse never sees it.
+    pub focus: Option<Id>,
+    /// The controls the last frame drew, in the order it drew them, which is the way Tab
+    /// goes; and those of this frame so far.
+    order: Vec<Id>,
+    seen: Vec<Id>,
+    /// The keys the mark took since the last frame: Tab when it has moved, else what the
+    /// marked control is to do.
+    focus_keys: Vec<Key>,
+    /// The box of the marked control, once that is drawn in a frame with a key of the
+    /// mark's: a scroll area around it brings it into sight.
+    reveal: Option<Rect>,
     /// Per id: a spring, or a plain number, each with the frame that last used it.
     springs: HashMap<Id, (Spring, u64)>,
     values: HashMap<Id, (f64, u64)>,
@@ -198,11 +219,20 @@ impl UiState {
     /// was not drawn this frame is forgotten, so a view that reopens starts afresh.
     pub fn end_frame(&mut self) {
         let input = &mut self.input;
+        // the hand has gone to the mouse: no mark until Tab asks for one again
+        if input.pressed {
+            self.focus = None;
+        }
         (input.pressed, input.released, input.wheel) = (false, false, Vec2::default());
         input.keys.clear();
         if !input.down {
             (self.active, self.dragged) = (None, false);
         }
+        self.focus_keys.clear();
+        self.reveal = None;
+        // (Tab goes by what is on the screen: the controls of the frame just drawn)
+        std::mem::swap(&mut self.order, &mut self.seen);
+        self.seen.clear();
         let frame = self.frame;
         self.springs.retain(|_, (_, seen)| *seen == frame);
         self.values.retain(|_, (_, seen)| *seen == frame);
@@ -215,6 +245,34 @@ impl UiState {
         let input = &mut self.input;
         (input.down, input.pressed, input.released) = (false, false, false);
         (self.active, self.dragged) = (None, false);
+    }
+
+    /// A key went down in the open view. The keyboard's mark takes the keys that work it,
+    /// and the view reads the others in `input.keys`: no key does both.
+    pub fn key(&mut self, key: KeyEvent) {
+        // (with Ctrl, Alt or Win held a key is a combination, and the view's to read)
+        let plain = !(key.mods.ctrl || key.mods.alt || key.mods.win);
+        // A mark whose control the last frame did not draw is no mark: it presses nothing.
+        let marked = self.focus.and_then(|id| self.order.iter().position(|&drawn| drawn == id));
+        match key.key {
+            Key::Tab if plain => {
+                let (n, back) = (self.order.len(), key.mods.shift);
+                let next = match marked {
+                    Some(at) => (at + if back { n - 1 } else { 1 }) % n,
+                    None if back => n.saturating_sub(1),
+                    None => 0,
+                };
+                self.focus = self.order.get(next).copied();
+                self.focus_keys.push(Key::Tab);
+            }
+            Key::Enter | Key::Space | Key::Left | Key::Right | Key::Home | Key::End if plain && marked.is_some() => {
+                // (what a held Enter or Space repeats is no second press: a switch would flicker)
+                if !(key.repeat && matches!(key.key, Key::Enter | Key::Space)) {
+                    self.focus_keys.push(key.key);
+                }
+            }
+            _ => self.input.keys.push(key),
+        }
     }
 }
 
@@ -418,10 +476,36 @@ impl<'a, 'c> Ui<'a, 'c> {
 
     /// Makes `rect` something that can be hovered, pressed, clicked and dragged, and says
     /// which of those is happening. Every clickable widget is built on this; use it
-    /// directly for a click target of your own drawing.
+    /// directly for a click target of your own drawing. The keyboard reaches it like any
+    /// widget, and its mark is drawn here, at the edge of `rect` with a tile's corners:
+    /// call this after drawing what would cover that edge.
     pub fn interact(&mut self, id: impl Hash, rect: Rect) -> Response {
+        self.interact_with_radius(id, rect, THEME.radius)
+    }
+
+    /// [`interact`](Self::interact) for a shape with other corners than a tile's, so
+    /// that the keyboard's mark follows them.
+    pub fn interact_with_radius(&mut self, id: impl Hash, rect: Rect, radius: f32) -> Response {
         let id = self.id(id);
-        self.respond(id, rect)
+        let response = self.respond(id, rect);
+        self.mark(id, rect, radius);
+        response
+    }
+
+    /// Draws the keyboard's mark if it is on the control `id`: a ring in ink along the
+    /// inside of `rect`, where no scroll area cuts it and no neighbor is under it.
+    fn mark(&mut self, id: Id, rect: Rect, radius: f32) {
+        if self.st.focus == Some(id) {
+            self.canvas.stroke_rrect(rect, radius, MARK, THEME.ink);
+        }
+    }
+
+    /// For the tests of views: how many controls this frame has drawn so far, and which
+    /// of them, counted in that order, the keyboard's mark is on.
+    #[cfg(test)]
+    pub(crate) fn marked(&self) -> (Option<usize>, usize) {
+        let drawn = &self.st.seen;
+        (self.st.focus.and_then(|id| drawn.iter().position(|&control| control == id)), drawn.len())
     }
 
     fn respond(&mut self, id: Id, rect: Rect) -> Response {
@@ -440,10 +524,20 @@ impl<'a, 'c> Ui<'a, 'c> {
         let moved = st.input.pointer.is_some_and(|p| (p - st.input.press_at).length() > DRAG_SLOP);
         let dragged = mine && st.input.down && moved && !st.dragged;
         st.dragged |= dragged;
+        // The keyboard: one more control on Tab's way, and Enter or Space on the marked one is a click.
+        st.seen.push(id);
+        let marked = st.focus == Some(id);
+        let keyed = marked && st.focus_keys.iter().any(|key| matches!(key, Key::Enter | Key::Space));
+        // (Tab came to it, or a key works it: either way it is to be seen)
+        if marked && !st.focus_keys.is_empty() {
+            st.reveal = Some(rect);
+        }
+        // (what that click does shows in the next frame, as with one of the mouse)
+        st.wants_frame |= keyed;
         Response {
             hovered: over && (mine || st.active.is_none()),
             pressed: mine && st.input.down,
-            clicked: mine && st.input.released && over && !st.dragged,
+            clicked: mine && st.input.released && over && !st.dragged || keyed,
             dragged,
         }
     }
@@ -474,6 +568,7 @@ pub(crate) mod testing {
     use crate::geom::rect;
     use crate::gfx::{Gfx, Icon, Surface};
     use crate::modules::{ModuleMeta, Outbox};
+    use crate::sys::Modifiers;
 
     static META: ModuleMeta = ModuleMeta {
         id: "test",
@@ -521,6 +616,7 @@ pub(crate) mod testing {
                 data_dir: None,
                 visible: true,
                 home_open: false,
+                any_view_open: false,
                 view: None,
                 meta: &META,
                 out: &mut self.out,
@@ -544,6 +640,11 @@ pub(crate) mod testing {
         pub fn release(&mut self) {
             (self.st.input.down, self.st.input.released) = (false, true);
         }
+
+        /// A key goes down, with Shift held or not.
+        pub fn key(&mut self, key: Key, shift: bool) {
+            self.st.key(KeyEvent { key, down: true, repeat: false, mods: Modifiers { shift, ..Modifiers::default() } });
+        }
     }
 }
 
@@ -552,9 +653,12 @@ mod tests {
     use super::testing::Bench;
     use super::*;
     use crate::geom::rect;
+    use crate::sys::Modifiers;
+    use Key::*;
 
     const A: Rect = rect(10.0, 10.0, 80.0, 30.0);
     const B: Rect = rect(110.0, 10.0, 80.0, 30.0);
+    const C: Rect = rect(10.0, 60.0, 80.0, 30.0);
 
     #[test]
     fn a_click_is_a_press_and_a_release_on_the_same_widget() {
@@ -672,5 +776,143 @@ mod tests {
             assert_eq!(passive.interact("a", A), Response::default());
             assert!(passive.input().pointer.is_none() && !passive.hovered(A));
         });
+        bench.key(Tab, false);
+        bench.frame(|_| {});
+        assert_eq!(bench.st.focus, None, "and what it draws is nothing Tab could go to");
+    }
+
+    // ---- the keyboard ----
+
+    /// Three controls, drawn in the order a, b, c. Which of them was clicked, and the keys the view may read.
+    fn three(ui: &mut Ui) -> ([bool; 3], Vec<Key>) {
+        let clicked = [("a", A), ("b", B), ("c", C)].map(|(id, at)| ui.interact(id, at).clicked);
+        (clicked, ui.input().keys.iter().map(|event| event.key).collect())
+    }
+
+    /// The control the mark is on after this key and a frame: 0 for a, 1 for b, 2 for c.
+    fn marked(bench: &mut Bench, key: Key, shift: bool) -> Option<usize> {
+        bench.key(key, shift);
+        bench.frame(three);
+        let ids = bench.st.order.clone();
+        bench.st.focus.map(|id| ids.iter().position(|&drawn| drawn == id).expect("the mark is on a control that is drawn"))
+    }
+
+    /// Whether the mark shows on b: the ring runs along the inside of its edge.
+    fn ring_on_b(bench: &Bench) -> bool {
+        bench.surface.pixel(150, 11) == [245, 245, 247, 255]
+    }
+
+    #[test]
+    fn tab_marks_the_controls_in_the_order_they_are_drawn_and_wraps_around() {
+        let mut bench = Bench::new();
+        bench.frame(three);
+        assert!(bench.st.focus.is_none() && !ring_on_b(&bench), "no mark before a key asks for one");
+        let forth: Vec<_> = (0..7).map(|_| marked(&mut bench, Tab, false)).collect();
+        assert_eq!(forth, [0, 1, 2, 0, 1, 2, 0].map(Some), "the first Tab marks the first control, and after the last comes the first");
+        let back: Vec<_> = (0..4).map(|_| marked(&mut bench, Tab, true)).collect();
+        assert_eq!(back, [2, 1, 0, 2].map(Some), "Shift+Tab goes the other way, from the first to the last");
+        assert_eq!(marked(&mut bench, Tab, true), Some(1));
+        assert!(ring_on_b(&bench), "the mark is drawn on the control it is on");
+        assert!(!bench.st.wants_frame, "and asks for no frame while it stays there");
+
+        // two presses of Tab between two frames are two steps
+        bench.key(Tab, false);
+        assert_eq!(marked(&mut bench, Tab, false), Some(0));
+        // where nothing is marked, Shift+Tab begins at the end
+        let mut fresh = Bench::new();
+        fresh.frame(three);
+        assert_eq!(marked(&mut fresh, Tab, true), Some(2));
+        // and where there is no control at all, Tab marks nothing
+        let mut empty = Bench::new();
+        empty.key(Tab, false);
+        empty.frame(|_| {});
+        assert_eq!(empty.st.focus, None);
+    }
+
+    #[test]
+    fn enter_and_space_click_the_marked_control_once() {
+        let mut bench = Bench::new();
+        bench.frame(three);
+        assert_eq!(marked(&mut bench, Tab, false), Some(0));
+        assert_eq!(marked(&mut bench, Tab, false), Some(1));
+        for key in [Enter, Space] {
+            bench.key(key, false);
+            assert_eq!(bench.frame(three).0, [false, true, false], "{key:?} clicks what is marked, and nothing else");
+            assert!(bench.st.wants_frame, "what the click did shows in the next frame");
+            assert_eq!(bench.frame(three).0, [false; 3], "{key:?}: once");
+            // what a held key repeats is no second click
+            bench.st.key(KeyEvent { key, down: true, repeat: true, mods: Modifiers::default() });
+            assert_eq!(bench.frame(three), ([false; 3], vec![]), "{key:?}: nor does the repeat reach the view");
+        }
+        // the mouse still clicks as before, the marked control and the others
+        bench.press(20.0, 20.0);
+        bench.release();
+        assert_eq!(bench.frame(three).0, [true, false, false]);
+    }
+
+    #[test]
+    fn a_key_is_the_marks_or_the_views_and_never_both() {
+        let mut bench = Bench::new();
+        bench.frame(three);
+        // nothing is marked: every key but Tab is the view's to read, as before
+        for key in [Enter, Space, Left, Right, Home, End, Char('a')] {
+            bench.key(key, false);
+        }
+        assert_eq!(bench.frame(three), ([false; 3], vec![Enter, Space, Left, Right, Home, End, Char('a')]));
+        assert_eq!(marked(&mut bench, Tab, false), Some(0));
+        // a control is marked: the keys that work it are its own
+        for key in [Tab, Enter, Space, Left, Right, Home, End, Char('a'), Up, Backspace] {
+            bench.key(key, false);
+        }
+        assert_eq!(bench.frame(three), ([false, true, false], vec![Char('a'), Up, Backspace]), "Tab went on to b, and Enter clicked it");
+        // with Ctrl, Alt or Win held a key is a combination: the view's, and the mark stays
+        let held = Modifiers::default();
+        for mods in [Modifiers { ctrl: true, ..held }, Modifiers { alt: true, ..held }, Modifiers { win: true, ..held }] {
+            bench.st.key(KeyEvent { key: Tab, down: true, repeat: false, mods });
+            bench.st.key(KeyEvent { key: Enter, down: true, repeat: false, mods });
+            assert_eq!(bench.frame(three), ([false; 3], vec![Tab, Enter]), "{mods:?}");
+        }
+        assert_eq!(marked(&mut bench, Tab, true), Some(0), "it was on b all along");
+    }
+
+    #[test]
+    fn a_press_of_the_mouse_takes_the_mark_away() {
+        let mut bench = Bench::new();
+        bench.frame(three);
+        marked(&mut bench, Tab, false);
+        assert_eq!(marked(&mut bench, Tab, false), Some(1));
+        assert!(ring_on_b(&bench));
+        bench.press(200.0, 150.0); // on no control at all
+        bench.frame(three);
+        bench.release();
+        bench.frame(three);
+        assert!(bench.st.focus.is_none() && !ring_on_b(&bench), "who works with the mouse sees no mark");
+        // Enter then clicks nothing: it is a key for the view again
+        bench.key(Enter, false);
+        assert_eq!(bench.frame(three), ([false; 3], vec![Enter]));
+        assert_eq!(marked(&mut bench, Tab, false), Some(0), "and the next Tab begins at the first control");
+        // moving the pointer, or turning the wheel, is not a press
+        bench.move_to(150.0, 20.0);
+        bench.st.input.wheel.y = 1.0;
+        bench.frame(three);
+        assert!(bench.st.focus.is_some());
+    }
+
+    #[test]
+    fn a_mark_whose_control_is_gone_presses_nothing() {
+        let mut bench = Bench::new();
+        let without_b = |ui: &mut Ui| (ui.interact("a", A).clicked, ui.interact("c", C).clicked, ui.input().keys.len());
+        bench.frame(three);
+        marked(&mut bench, Tab, false);
+        assert_eq!(marked(&mut bench, Tab, false), Some(1));
+        bench.frame(without_b);
+        // b is not drawn: Enter is the view's, and nothing else is clicked in b's place
+        bench.key(Enter, false);
+        assert_eq!(bench.frame(without_b), (false, false, 1));
+        // and Tab begins again at the first control
+        bench.key(Tab, false);
+        bench.frame(without_b);
+        assert_eq!(bench.st.focus, bench.st.order.first().copied());
+        assert!(bench.st.focus.is_some());
     }
 }

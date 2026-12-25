@@ -6,6 +6,7 @@ use crate::app::WallClock;
 use crate::config::Config;
 use crate::ipc::{Request, Response};
 use crate::modules::testing::with_cx;
+use crate::modules::Nav;
 use crate::sim::scenarios::HOSTILE;
 use crate::sim::Sim;
 use serde_json::{json, Value};
@@ -345,9 +346,9 @@ fn no_answer_repeats_more_than_64_characters_of_a_request() {
     let mut sim = island();
     let private = "my own words ".repeat(40);
     let values = [json!(private), json!([private]), json!({ "said": private }), json!(-1.5), json!(true)];
-    let names = ["id", "title", "subtitle", "icon", "color", "progress", "indeterminate", "eta", "priority", "result", "message", "body", "seconds"];
+    let names = ["id", "title", "subtitle", "icon", "color", "progress", "indeterminate", "eta", "priority", "result", "message", "body", "seconds", "buttons"];
     let mut refusals = 0;
-    for cmd in ["start", "update", "end", "notify"] {
+    for cmd in ["start", "update", "end", "notify", "answer"] {
         for (name, value) in names.iter().flat_map(|name| values.iter().map(move |value| (*name, value))) {
             assert_eq!(call(&mut sim, "start", json!({ "id": "a", "title": "Running" })), OK);
             let mut args = json!({ "id": "a", "title": "T" });
@@ -355,7 +356,7 @@ fn no_answer_repeats_more_than_64_characters_of_a_request() {
             let Some(said) = sim.ipc("activities", cmd, args).error else { continue };
             refusals += 1;
             assert!(said.chars().count() <= "bad indeterminate: ".len() + 64, "{cmd}, {name}: {said}");
-            if ["title", "subtitle", "icon", "message", "body"].contains(&name) {
+            if ["title", "subtitle", "icon", "message", "body", "buttons"].contains(&name) {
                 assert!(!said.contains("my own"), "{cmd}, {name}: {said}");
             }
         }
@@ -848,4 +849,317 @@ fn texts_are_cut_at_1024_characters_and_a_hair_over_one_is_one() {
     assert_eq!(ask(&mut module, 1.0, "end", json!({ "id": "a", "message": long })), Some(Response::ok()));
     assert_eq!(ask(&mut module, 1.0, "notify", json!({ "title": long, "body": long })), Some(Response::ok()));
     assert!(module.items.iter().all(|item| item.detail == kept) && module.items[1].title == kept);
+}
+
+// ---- questions: buttons, and the answer that waits to be collected ----
+
+/// The line that comes back for `answer` while nobody has clicked.
+const WAITING: &str = r#"{"ok":true,"data":{"answer":null}}"#;
+/// What `buttons` that cannot be taken are refused with.
+const BAD_BUTTONS: &str = "bad buttons: not a list of one to three short texts";
+
+/// The line that comes back for `answer`.
+fn answer(sim: &mut Sim, id: &str) -> String {
+    call(sim, "answer", json!({ "id": id }))
+}
+
+/// Asks under the id `ask`, with a title and a subtitle, and lets the view settle that opens for it.
+fn question(sim: &mut Sim, buttons: Value) {
+    assert_eq!(call(sim, "start", json!({ "id": "ask", "title": "Agent", "subtitle": "Delete the build folder?", "buttons": buttons })), OK);
+    sim.run(1.0);
+}
+
+/// Button `i` of `n` in the first block of the open view, which has `lines` lines between its title and the row.
+fn button(sim: &mut Sim, i: usize, n: usize, lines: usize) -> Rect {
+    let body = glass(sim).inset(20.0);
+    let row = Rect { x: body.x + COLUMN, y: body.y + HEAD + lines as f32 * LINE + BUTTONS_TOP, w: body.w - COLUMN, h: BUTTON };
+    let w = (row.w - BUTTON_GAP * (n - 1) as f32) / n as f32;
+    Rect { x: row.x + (w + BUTTON_GAP) * i as f32, w, ..row }
+}
+
+/// Clicks the first of the two buttons `question` was asked with.
+fn click_first_of_two(sim: &mut Sim) {
+    let first = button(sim, 0, 2, 2).center();
+    sim.click(first.x, first.y);
+    sim.run(0.5);
+}
+
+#[test]
+fn buttons_are_one_to_three_short_texts_and_anything_else_is_refused() {
+    let mut module = Activities::default();
+    let bad = Some(Response::err(BAD_BUTTONS));
+    let (longest, private, none) = ("é".repeat(20), "my own words ".repeat(3), json!([]));
+    let wrong = [
+        json!("Allow"),
+        json!({ "first": "Allow" }),
+        json!(2),
+        json!(true),
+        json!(["Allow", "Deny", "Later", "Never"]),
+        json!(["Allow", 5]),
+        json!(["Allow", null]),
+        json!(["Allow", ["Deny"]]),
+        json!(["Allow", ""]),
+        json!(["Allow", " \t\n"]),
+        json!(["x".repeat(21)]),
+        // people's own words: the refusal repeats none of them
+        json!([private]),
+    ];
+    // a list with nothing in it asks nothing: for a start it is as wrong as the others
+    for buttons in wrong.iter().chain([&none]) {
+        assert_eq!(ask(&mut module, 1.0, "start", json!({ "id": "a", "title": "T", "buttons": buttons })), bad, "{buttons}");
+        assert!(module.items.is_empty(), "a refused start leaves nothing behind: {buttons}");
+    }
+    // what is taken: one to three, each of 1 to 20 characters once the white space around it is gone
+    for (buttons, kept) in [
+        (json!(["OK"]), vec!["OK"]),
+        (json!(["Save", "Don't save", "Cancel"]), vec!["Save", "Don't save", "Cancel"]),
+        (json!(["  Allow\n", "\tDeny "]), vec!["Allow", "Deny"]),
+        (json!([format!(" {longest} ")]), vec![longest.as_str()]),
+    ] {
+        assert_eq!(ask(&mut module, 1.0, "start", json!({ "id": "a", "title": "T", "buttons": buttons })), Some(Response::ok()), "{buttons}");
+        assert_eq!(module.items[0].buttons, kept, "{buttons}");
+    }
+    // an update is held to the same, and one that is refused changes nothing
+    for buttons in &wrong {
+        assert_eq!(ask(&mut module, 1.0, "update", json!({ "id": "a", "title": "Changed", "buttons": buttons })), bad, "{buttons}");
+        assert_eq!((module.items[0].title.as_str(), &module.items[0].buttons), ("T", &vec![longest.clone()]), "{buttons}");
+    }
+    // one that does not name them leaves them
+    for args in [json!({ "id": "a", "progress": 0.5 }), json!({ "id": "a", "buttons": null })] {
+        assert_eq!(ask(&mut module, 1.0, "update", args.clone()), Some(Response::ok()), "{args}");
+        assert_eq!(module.items[0].buttons, [longest.as_str()], "{args}");
+    }
+    // and only an update takes them away, with the empty list
+    assert_eq!(ask(&mut module, 1.0, "start", json!({ "id": "a", "title": "T", "buttons": [] })), bad);
+    assert_eq!(module.items[0].buttons, [longest.as_str()]);
+    assert_eq!(ask(&mut module, 1.0, "update", json!({ "id": "a", "buttons": [] })), Some(Response::ok()));
+    assert!(module.items[0].buttons.is_empty());
+}
+
+#[test]
+fn the_answer_is_null_until_a_button_is_clicked_then_its_label_once_and_then_unknown() {
+    let mut sim = island();
+    assert_eq!(answer(&mut sim, "ask"), refused("no such activity: ask"), "nothing was asked yet");
+    question(&mut sim, json!(["Allow", " Deny "]));
+    assert_eq!(answer(&mut sim, "ask"), WAITING);
+    assert_eq!(answer(&mut sim, "ask"), WAITING, "asking again changes nothing");
+    let deny = button(&mut sim, 1, 2, 2).center();
+    sim.click(deny.x, deny.y);
+    sim.run(0.5);
+    // the label as the button showed it, exactly once
+    assert_eq!(answer(&mut sim, "ask"), r#"{"ok":true,"data":{"answer":"Deny"}}"#);
+    assert_eq!(answer(&mut sim, "ask"), refused("no such activity: ask"), "collected, it is forgotten");
+    // one that asks nothing answers null for as long as it runs
+    assert_eq!(call(&mut sim, "start", json!({ "id": "build", "title": "Building" })), OK);
+    assert_eq!(answer(&mut sim, "build"), WAITING);
+    assert_eq!(call(&mut sim, "end", json!({ "id": "build" })), OK);
+    assert_eq!(answer(&mut sim, "build"), refused("no such activity: build"), "ended, it is as unknown as one that never ran");
+    // the id is read as everywhere
+    assert_eq!(call(&mut sim, "answer", Value::Null), refused("missing id"));
+    assert_eq!(call(&mut sim, "answer", json!({ "id": " " })), refused("missing id"));
+    assert_eq!(call(&mut sim, "answer", json!({ "id": 7 })), refused("bad id: not text"));
+    assert_eq!(answer(&mut sim, &"x".repeat(65)), refused(&format!("no such activity: {}", "x".repeat(64))));
+}
+
+#[test]
+fn a_click_on_a_button_takes_the_activity_away_at_once_and_without_a_banner() {
+    let mut sim = island();
+    question(&mut sim, json!(["Allow", "Deny"]));
+    let allow = button(&mut sim, 0, 2, 2).center();
+    sim.click(allow.x, allow.y);
+    sim.run(0.1);
+    assert_eq!(ids(&mut sim), Vec::<String>::new());
+    assert!(shown(&mut sim).is_empty(), "and nothing announces it: the click was the user's own act");
+    // the script that asked finds it gone with its next update, as after a dismissal
+    assert_eq!(call(&mut sim, "update", json!({ "id": "ask", "progress": 0.5 })), refused("no such activity: ask"));
+    for _ in 0..50 {
+        sim.run(0.1);
+        assert_eq!(banner(&mut sim), None);
+    }
+    let state = sim.state();
+    assert_eq!((&state["view"], &state["owner"]), (&Value::Null, &Value::Null), "it was the last one: the view has closed");
+    assert!(!sim.update().animating);
+    // beside another one the view stays, for that one
+    assert_eq!(call(&mut sim, "start", json!({ "id": "build", "title": "Building", "subtitle": "Step 2 of 9" })), OK);
+    sim.run(0.2);
+    question(&mut sim, json!(["Allow", "Deny"])); // (the newer: it is on top)
+    click_first_of_two(&mut sim);
+    assert_eq!(ids(&mut sim), ["build"]);
+    assert_eq!((sim.state()["view"].take(), banner(&mut sim)), (json!("activities"), None));
+}
+
+#[test]
+fn a_question_that_is_dismissed_ended_or_cleared_has_no_answer() {
+    let mut sim = island();
+    let gone = refused("no such activity: ask");
+    // the cross at the right of its first line
+    question(&mut sim, json!(["Allow", "Deny"]));
+    let panel = glass(&mut sim);
+    sim.click(panel.right() - 25.0, panel.y + 20.0 + HEAD / 2.0);
+    sim.run(0.5);
+    assert_eq!(answer(&mut sim, "ask"), gone);
+    // whoever asked takes it down, as `isle ask` does when its time is up
+    question(&mut sim, json!(["Allow", "Deny"]));
+    assert_eq!(call(&mut sim, "end", json!({ "id": "ask", "result": "cancel", "message": "No answer" })), OK);
+    assert_eq!(answer(&mut sim, "ask"), gone);
+    // clear, while it still asks
+    question(&mut sim, json!(["Allow", "Deny"]));
+    assert_eq!(call(&mut sim, "clear", Value::Null), OK);
+    assert_eq!(answer(&mut sim, "ask"), gone);
+    sim.run(1.0);
+    // and clear after the click: the answer that waited goes with the rest
+    question(&mut sim, json!(["Allow", "Deny"]));
+    click_first_of_two(&mut sim);
+    assert_eq!(call(&mut sim, "clear", Value::Null), OK);
+    assert_eq!(answer(&mut sim, "ask"), gone);
+}
+
+#[test]
+fn answers_that_nobody_collects_do_not_pile_up() {
+    let mut sim = island();
+    for i in 0..=64 {
+        assert_eq!(call(&mut sim, "start", json!({ "id": format!("ask-{i}"), "title": "Agent", "buttons": [format!("Yes to {i}")] })), OK);
+        sim.run(0.6);
+        let yes = button(&mut sim, 0, 1, 1).center();
+        sim.click(yes.x, yes.y);
+        sim.run(0.6);
+        assert_eq!(ids(&mut sim), Vec::<String>::new(), "question {i} was answered");
+    }
+    // 65 were answered and nobody asked: as many are kept as activities can run, and the oldest has made way
+    assert_eq!(answer(&mut sim, "ask-0"), refused("no such activity: ask-0"));
+    assert_eq!(answer(&mut sim, "ask-1"), r#"{"ok":true,"data":{"answer":"Yes to 1"}}"#);
+    assert_eq!(answer(&mut sim, "ask-64"), r#"{"ok":true,"data":{"answer":"Yes to 64"}}"#);
+}
+
+#[test]
+fn starting_the_id_again_forgets_the_answer_that_waited() {
+    let mut sim = island();
+    question(&mut sim, json!(["Allow", "Deny"]));
+    click_first_of_two(&mut sim);
+    // a start that is refused changes nothing: the answer still waits
+    assert_eq!(call(&mut sim, "start", json!({ "id": "ask", "title": "Agent", "buttons": [] })), refused(BAD_BUTTONS));
+    assert_eq!(call(&mut sim, "start", json!({ "id": "ask", "title": "Agent", "color": "nope" })), refused("bad color: nope"));
+    assert_eq!(answer(&mut sim, "ask"), r#"{"ok":true,"data":{"answer":"Allow"}}"#);
+    // a new run under the id: what the one before was answered is not an answer to it
+    question(&mut sim, json!(["Allow", "Deny"]));
+    click_first_of_two(&mut sim);
+    assert_eq!(call(&mut sim, "start", json!({ "id": "other", "title": "Building" })), OK, "another id takes nothing away");
+    question(&mut sim, json!(["Allow", "Deny"]));
+    assert_eq!(answer(&mut sim, "ask"), WAITING);
+    assert_eq!(call(&mut sim, "end", json!({ "id": "ask", "result": "cancel" })), OK);
+    assert_eq!(answer(&mut sim, "ask"), refused("no such activity: ask"));
+}
+
+#[test]
+fn a_question_that_is_new_asks_for_the_view_unless_one_is_open() {
+    let mut module = Activities::default();
+    let (config, wall) = (Config::default(), WallClock { unix_secs: 0.0, utc_offset_secs: 0 });
+    // one request, with a view open or not: what it asked the island to open
+    let mut opened = |cmd: &str, args: Value, view_open: bool| {
+        let (answer, out) = with_cx(&META, &config, 1.0, wall, |cx| {
+            cx.any_view_open = view_open;
+            module.ipc(cmd, &args, cx)
+        });
+        assert_eq!(answer, Some(Response::ok()), "{args}");
+        out.nav
+    };
+    let open = |id: &str| Some(Nav::Open(format!("run:{id}")));
+    let two = json!(["Allow", "Deny"]);
+    // a start with buttons, and an update that gives buttons to one that had none
+    assert_eq!(opened("start", json!({ "id": "a", "title": "Agent", "buttons": two }), false), open("a"));
+    assert_eq!(opened("start", json!({ "id": "b", "title": "Building" }), false), None, "it asks nothing");
+    assert_eq!(opened("update", json!({ "id": "b", "buttons": ["Stop"] }), false), open("b"));
+    // not again for one that asks already, whatever the request changes
+    assert_eq!(opened("update", json!({ "id": "a", "buttons": ["Yes", "No", "Later"] }), false), None);
+    assert_eq!(opened("update", json!({ "id": "a", "progress": 0.5 }), false), None);
+    assert_eq!(opened("start", json!({ "id": "a", "title": "Agent", "buttons": two }), false), None);
+    // taken away and given again, it is a new question
+    assert_eq!(opened("update", json!({ "id": "b", "buttons": [] }), false), None);
+    assert_eq!(opened("update", json!({ "id": "b", "buttons": ["Stop"] }), false), open("b"));
+    // never over what the user has open, whoever's view it is
+    assert_eq!(opened("start", json!({ "id": "c", "title": "Agent", "buttons": two }), true), None);
+}
+
+#[test]
+fn a_new_question_opens_the_view_and_leaves_what_is_open_alone() {
+    let mut sim = island();
+    assert_eq!(call(&mut sim, "start", json!({ "id": "ask", "title": "Agent", "buttons": "Allow" })), refused(BAD_BUTTONS));
+    assert_eq!(sim.state()["view"], Value::Null, "a question that is refused opens nothing");
+    question(&mut sim, json!(["Allow", "Deny"]));
+    let state = sim.state();
+    let seen = (&state["view"], &state["presentation"], &state["focus"]);
+    assert_eq!(seen, (&json!("activities"), &json!("expanded"), &json!("none")), "opened over the pipe: it takes no keyboard");
+    // nobody comes: 8 s on the view closes, and the question waits in the pill as any activity does
+    sim.run(7.5);
+    let state = sim.state();
+    assert_eq!((&state["view"], &state["presentation"], &state["owner"]["key"]), (&Value::Null, &json!("compact"), &json!("run:ask")));
+    assert_eq!(answer(&mut sim, "ask"), WAITING);
+    // a click on the pill opens the view as ever, and there the buttons are
+    sim.click_pill();
+    sim.run(1.0);
+    assert_eq!(sim.state()["view"], "activities");
+    click_first_of_two(&mut sim);
+    assert_eq!(answer(&mut sim, "ask"), r#"{"ok":true,"data":{"answer":"Allow"}}"#);
+    // Home is open: it stays, and the question waits behind it
+    assert!(sim.ipc("shell", "home", Value::Null).ok);
+    sim.run(1.0);
+    question(&mut sim, json!(["Allow", "Deny"]));
+    assert_eq!(sim.state()["view"], "home", "what the user has open is not taken away");
+    assert_eq!(answer(&mut sim, "ask"), WAITING);
+    // and so does Settings, as any view would
+    assert!(sim.ipc("shell", "settings", Value::Null).ok);
+    sim.run(1.0);
+    assert_eq!(call(&mut sim, "start", json!({ "id": "other", "title": "Agent", "buttons": ["Allow"] })), OK);
+    sim.run(1.0);
+    assert_eq!(sim.state()["view"], "settings");
+}
+
+/// The list opens by itself, perhaps under a click that was on its way to something else.
+#[test]
+fn a_click_right_after_the_buttons_appear_answers_nothing() {
+    let mut sim = island();
+    question(&mut sim, json!(["Allow", "Deny"]));
+    let allow = button(&mut sim, 0, 2, 2).center();
+    // buttons that are new, in the list that is open
+    assert_eq!(call(&mut sim, "update", json!({ "id": "ask", "buttons": [] })), OK);
+    assert_eq!(call(&mut sim, "update", json!({ "id": "ask", "buttons": ["Allow", "Deny"] })), OK);
+    sim.run(0.3);
+    sim.click(allow.x, allow.y);
+    sim.run(0.1);
+    assert_eq!(answer(&mut sim, "ask"), WAITING, "nobody can have read it yet");
+    sim.run(0.2);
+    sim.click(allow.x, allow.y);
+    sim.run(0.1);
+    assert_eq!(answer(&mut sim, "ask"), r#"{"ok":true,"data":{"answer":"Allow"}}"#);
+}
+
+#[test]
+fn the_view_gives_the_buttons_a_row_of_their_own_and_each_the_same_width() {
+    let mut sim = island();
+    let three = json!(["Yes", "No", "Later"]);
+    question(&mut sim, three.clone());
+    let panel = glass(&mut sim);
+    assert_eq!((panel.w, panel.h), (380.0, 2.0 * 20.0 + HEAD + 2.0 * LINE + BUTTONS_TOP + BUTTON), "a title, a subtitle, the time, and the row");
+    // beside one that asks nothing: that block is as tall as it always was
+    assert_eq!(call(&mut sim, "start", json!({ "id": "build", "title": "Building", "priority": 10 })), OK);
+    sim.run(1.0);
+    assert_eq!(glass(&mut sim).h, panel.h + BLOCK_GAP + HEAD + LINE);
+    // each button takes a click from its left edge to its right
+    for (i, label) in ["Yes", "No", "Later"].into_iter().enumerate() {
+        for side in [0.02, 0.98] {
+            assert_eq!(call(&mut sim, "clear", Value::Null), OK);
+            sim.run(1.0);
+            question(&mut sim, three.clone());
+            let at = button(&mut sim, i, 3, 2);
+            sim.click(at.x + at.w * side, at.center().y);
+            sim.run(0.5);
+            assert_eq!(answer(&mut sim, "ask"), format!(r#"{{"ok":true,"data":{{"answer":"{label}"}}}}"#), "button {i} at {side} of its width");
+        }
+    }
+    // and between two of them a click answers nothing
+    question(&mut sim, three);
+    let first = button(&mut sim, 0, 3, 2);
+    sim.click(first.right() + BUTTON_GAP / 2.0, first.center().y);
+    sim.run(0.5);
+    assert_eq!(answer(&mut sim, "ask"), WAITING);
 }

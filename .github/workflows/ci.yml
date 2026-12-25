@@ -12,7 +12,9 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: rustup toolchain install 1.97.0 --profile minimal
       - run: rustup override set 1.97.0
       # The text tests need a font.
@@ -25,7 +27,9 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # The steps of docs/DEVELOPING.md.
       - run: rustup toolchain install 1.97.0-x86_64-pc-windows-gnu --profile minimal --component llvm-tools
       - run: rustup override set 1.97.0-x86_64-pc-windows-gnu
@@ -35,5 +39,6 @@ jobs:
           copy "$(rustc --print sysroot)\lib\rustlib\x86_64-pc-windows-gnu\bin\llvm-ar.exe" out\shim\dlltool.exe
           "$PWD\out\shim" >> $env:GITHUB_PATH
       - run: cargo test --locked -p isle-core
-      # The isle-win tests need a real desktop, so they do not run here.
-      - run: cargo build --locked -p isle-win
+      # The isle-win tests need a real desktop, so they do not run here: only the one that
+      # reads the two programs it builds (their icon, name and version).
+      - run: cargo test --locked -p isle-win --test resources

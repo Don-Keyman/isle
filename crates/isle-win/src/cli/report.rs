@@ -20,7 +20,7 @@ const PATIENCE: Duration = Duration::from_secs(2);
 /// The same when the console closes. Windows kills the process after about five seconds.
 const LAST_PATIENCE: Duration = Duration::from_secs(1);
 
-/// Ctrl+C or Ctrl+Break was pressed.
+/// Ctrl+C or Ctrl+Break was pressed, or the console closes on a command without a report.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 /// How the console handler reaches the activity of this process.
 static CURRENT: OnceLock<Sender<Message>> = OnceLock::new();
@@ -45,9 +45,7 @@ impl Report {
     pub fn start(start: Map<String, Value>) -> Report {
         let (messages, inbox) = mpsc::channel();
         let _ = CURRENT.set(messages.clone());
-        if let Err(e) = unsafe { SetConsoleCtrlHandler(Some(on_console_event), true) } {
-            log::warn!("cannot handle Ctrl+C: {e}");
-        }
+        catch_interrupts();
         let (alive, finished) = mpsc::channel();
         // If the thread cannot start, its closure is dropped, which reads as "no island".
         let _ = thread::Builder::new().name("isle-report".into()).spawn(move || {
@@ -73,7 +71,17 @@ impl Report {
     }
 }
 
-/// Whether Ctrl+C or Ctrl+Break was pressed since the report started.
+/// From here on Ctrl+C and Ctrl+Break no longer end this process: `interrupted` says that
+/// one was pressed. A report does this by itself. A command without one calls it, and
+/// then ends what it has on the island when `interrupted` says so.
+pub fn catch_interrupts() {
+    if let Err(e) = unsafe { SetConsoleCtrlHandler(Some(on_console_event), true) } {
+        log::warn!("cannot handle Ctrl+C: {e}");
+    }
+}
+
+/// Whether Ctrl+C or Ctrl+Break was pressed since they are caught. A command without a
+/// report hears the same way that its console is closing.
 pub fn interrupted() -> bool {
     INTERRUPTED.load(Ordering::SeqCst)
 }
@@ -87,9 +95,18 @@ unsafe extern "system" fn on_console_event(event: u32) -> BOOL {
         return true.into(); // dealt with
     }
     // The console closes, or the user logs off.
-    let (done, wait) = mpsc::channel();
-    if CURRENT.get().is_some_and(|messages| messages.send(Message::Closing(done)).is_ok()) {
-        let _ = wait.recv_timeout(LAST_PATIENCE);
+    match CURRENT.get() {
+        Some(messages) => {
+            let (done, wait) = mpsc::channel();
+            if messages.send(Message::Closing(done)).is_ok() {
+                let _ = wait.recv_timeout(LAST_PATIENCE);
+            }
+        }
+        // No report: the command hears of it as of Ctrl+C, and has this long to act on it.
+        None => {
+            INTERRUPTED.store(true, Ordering::SeqCst);
+            thread::sleep(LAST_PATIENCE);
+        }
     }
     false.into() // and now the process ends
 }

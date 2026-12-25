@@ -21,16 +21,19 @@
 //!
 //! `isle-sim <scenario|all> <out dir>` runs the scenarios in `scenarios` (the island's own
 //! and every module's) and writes one contact sheet each; `isle-sim list` names them.
+//! `isle-sim film <clip> <out dir>` runs one of `clips` and writes its pictures as frames.
 
+pub mod clips;
 pub mod scenarios;
 
 /// A scripted run: it drives the simulator and takes pictures with `snap` and `sequence`.
 pub type Scenario = fn(&mut Sim);
 
 use crate::app::{App, Env, Update, WallClock};
+use crate::color::Color;
 use crate::config::Config;
-use crate::geom::{vec2, RectI, Vec2};
-use crate::gfx::{Gfx, Surface};
+use crate::geom::{rect, vec2, RectI, Vec2};
+use crate::gfx::{Canvas, Gfx, Surface};
 use crate::ipc::{Request, Response};
 use crate::modules::{Module, REGISTRY};
 use crate::sys::*;
@@ -413,16 +416,16 @@ impl Sim {
         &mut self.app
     }
 
-    /// Writes the pictures taken so far as one contact sheet: each in a cell of the same
-    /// size, cut around the island so that it stays put from cell to cell, glass over shadow.
-    pub fn sheet(&mut self, path: &Path, columns: usize) -> std::io::Result<()> {
+    /// The pictures taken so far with their labels: each in a cell of the same size, cut
+    /// around the island so that it stays put from cell to cell, glass over shadow.
+    fn cells(&self) -> impl Iterator<Item = (String, Surface)> + '_ {
         let taken = self.shots.iter().filter(|shot| shot.width > 0);
         let x0 = taken.clone().map(|shot| shot.origin.0).min().unwrap_or(0);
         let y0 = taken.clone().map(|shot| shot.origin.1).min().unwrap_or(0);
         let x1 = taken.clone().map(|shot| shot.origin.0 + shot.width as i32).max().unwrap_or(1);
         let y1 = taken.map(|shot| shot.origin.1 + shot.height as i32).max().unwrap_or(1);
         let (wide, tall) = ((x1 - x0).max(1) as usize, (y1 - y0).max(1) as usize);
-        let cells: Vec<(String, Surface)> = self.shots.iter().map(|shot| {
+        self.shots.iter().map(move |shot| {
             let mut cell = Surface::new(wide as u32, tall as u32);
             let (left, top, width) = ((shot.origin.0 - x0) as usize, (shot.origin.1 - y0) as usize, shot.width as usize);
             let rows = cell.data_mut().chunks_exact_mut(wide * 4).skip(top);
@@ -436,12 +439,40 @@ impl Sim {
                 }
             }
             (shot.label.clone(), cell)
-        }).collect();
+        })
+    }
+
+    /// Writes the pictures taken so far as one contact sheet.
+    pub fn sheet(&mut self, path: &Path, columns: usize) -> std::io::Result<()> {
+        let cells: Vec<(String, Surface)> = self.cells().collect();
         let frames: Vec<(String, &Surface)> = cells.iter().map(|(label, cell)| (label.clone(), cell)).collect();
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         Gfx::new().contact_sheet(&frames, columns).save_png(path)
+    }
+
+    /// Writes the pictures taken so far as the frames of a clip, `0001.png` and so on in
+    /// `dir`, and says how many there are. Each is one cell of a contact sheet without its
+    /// label: the island on a desktop that is light on the left half and dark on the right.
+    pub fn film(&self, dir: &Path) -> std::io::Result<usize> {
+        // shortcut: the surround and the two colors are written out here as they are in
+        // `Gfx::contact_sheet`; give the two one desktop to draw on if it is ever to change.
+        const PAD: u32 = 16;
+        std::fs::create_dir_all(dir)?;
+        let (mut gfx, mut frame, mut count) = (Gfx::new(), Surface::default(), 0);
+        for (_, cell) in self.cells() {
+            let (wide, tall) = (cell.width() + 2 * PAD, cell.height() + 2 * PAD);
+            frame.resize(wide, tall);
+            let mut canvas = Canvas::new(&mut gfx, &mut frame, 1.0);
+            let (light, dark) = rect(0.0, 0.0, wide as f32, tall as f32).split_left((wide / 2) as f32);
+            canvas.fill_rect(light, Color::hex(0xE6E9EE));
+            canvas.fill_rect(dark, Color::hex(0x202020));
+            canvas.surface(&cell, vec2(PAD as f32, PAD as f32));
+            count += 1;
+            frame.save_png(&dir.join(format!("{count:04}.png")))?;
+        }
+        Ok(count)
     }
 }
 
@@ -694,6 +725,31 @@ mod tests {
         for (name, scenario) in all {
             let path = scenarios::run(&name, scenario, &dir).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(std::fs::metadata(&path).is_ok_and(|file| file.len() > 1000), "{name} wrote no sheet");
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// What `tools/clips.sh` makes the pictures of the README from.
+    #[test]
+    fn every_clip_is_seconds_of_frames_of_one_size_and_ends_as_it_began() {
+        let dir = std::env::temp_dir().join(format!("isle-sim-clips-{}", std::process::id()));
+        for (name, clip) in clips::all() {
+            let count = clips::film(name, clip, &dir).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!((120..=240).contains(&count), "{name}: {count} frames are not four to eight seconds");
+            assert_eq!(std::fs::read_dir(dir.join(name)).unwrap().count(), count, "{name}: a file for every frame");
+            let mut frames = (1..=count).map(|i| tiny_skia::Pixmap::load_png(dir.join(name).join(format!("{i:04}.png"))).unwrap());
+            let first = frames.next().unwrap();
+            assert!(first.width() <= 720, "{name}: {} pixels are too wide for the README", first.width());
+            let (mut last, mut moves) = (first.clone(), 0);
+            for frame in frames {
+                assert_eq!((frame.width(), frame.height()), (first.width(), first.height()), "{name}: frames of two sizes");
+                moves += (frame.data() != last.data()) as usize;
+                last = frame;
+            }
+            assert!(moves >= 30, "{name}: only {moves} of its {count} frames differ from the one before");
+            // The last frame is the first again, but for what never rests: the bars that follow the music.
+            let differing = first.data().chunks_exact(4).zip(last.data().chunks_exact(4)).filter(|(a, b)| a != b).count();
+            assert!(differing * 100 < first.data().len() / 4, "{name}: {differing} pixels of the last frame are not as in the first");
         }
         std::fs::remove_dir_all(dir).ok();
     }

@@ -1,0 +1,42 @@
+name: release
+
+# A tag v<version> builds the two programs here and publishes them as a release.
+# Nobody uploads programs built on a PC of their own: such a build carries that PC's folder names.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The steps of docs/DEVELOPING.md.
+      - run: rustup toolchain install 1.97.0-x86_64-pc-windows-gnu --profile minimal --component llvm-tools
+      - run: rustup override set 1.97.0-x86_64-pc-windows-gnu
+      - name: Make the dlltool that rustc needs
+        run: |
+          mkdir out\shim
+          copy "$(rustc --print sysroot)\lib\rustlib\x86_64-pc-windows-gnu\bin\llvm-ar.exe" out\shim\dlltool.exe
+          "$PWD\out\shim" >> $env:GITHUB_PATH
+      - run: cargo test --locked -p isle-core
+      - run: cargo build --release --locked -p isle-win
+      # Reads the two programs just built: their icon, name and version.
+      - run: cargo test --release --locked -p isle-win --test resources
+      - name: The tag has to be the version of the programs
+        run: |
+          $version = (Get-Item target\release\isle-app.exe).VersionInfo.ProductVersion
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "the tag is $env:GITHUB_REF_NAME, but the programs are version $version" }
+      - run: tools\pack-release.ps1
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME (Get-Item out\*.zip) out\SHA256SUMS.txt --title "Isle $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file out\notes.md --verify-tag

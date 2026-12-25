@@ -1,6 +1,6 @@
-# Isle 0.2.0: open items
+# Isle 0.3.0: open items
 
-What is known to be wrong, missing or unproven in 0.2.0. It was found by reading the code; an item marked as
+What is known to be wrong, missing or unproven in 0.3.0. It was found by reading the code; an item marked as
 measured or seen says so.
 
 `core/` stands for `crates/isle-core/src/`, `win/` for `crates/isle-win/src/`. Line numbers are close and not exact:
@@ -19,10 +19,10 @@ only the ones that matter most are repeated here.
 - **Announcements are used up while nobody can see them.** A banner's time runs while a fullscreen app or the
   lock screen covers the island, or while a view is open. The ending of a script (also a failed one), a network
   or device notice and the end of a timer can pass unseen; a timer still plays its sound and stays listed as
-  done. Expiry looks only at the clock: `core/shell/arbiter.rs:42`, `core/modules/activities.rs:343-366`.
+  done. Expiry looks only at the clock: `core/shell/arbiter.rs:42`, `core/modules/activities.rs:400-423`.
   README and the guide say so. For notifications see their own item under Clipboard, notifications, shelf.
 - **The lit edge that travels costs about 6% of one core** for as long as work of unknown length has the pill
-  (measured: 5.9% at 60 pictures a second on the reference PC). `core/shell/mod.rs:1076-1086`,
+  (measured: 5.9% at 60 pictures a second on the reference PC). `core/shell/mod.rs:1082-1092`,
   `core/gfx/glass.rs:401-546`. Left alone on purpose for this release, because the cut touches the whole render
   path. Where the time goes: about 84% of the pill's pixels get the full shading in every picture. The shadow
   picture carries the edge's glow, so both windows have to be presented while the edge travels. Ways to save:
@@ -30,16 +30,16 @@ only the ones that matter most are repeated here.
   says whether the shadow changed would help changes of content alone (music bars, a clock with seconds), not
   the edge. "Reduce motion" ends the cost today.
 - **A fast wheel loses steps.** When several whole notches arrive before one update, each steps from the same
-  activity, so they count as one. `core/shell/mod.rs:741-751` (`pick` does not move `roles.primary`). Seen as a
+  activity, so they count as one. `core/shell/mod.rs:743-753` (`pick` does not move `roles.primary`). Seen as a
   quick spin over the pill that moves by one.
 - **Settings are written on the island's thread, and the write waits for the disk.** A slow disk can hold up an
   animation, and with it everything else the island does. `core/config.rs:304-326`. Cure: hand the text to a
   helper thread; the newest wins and `quit` waits for it.
 - **A tile that panics can cut off the rest of Home for one frame**, because a clip it pushed stays in force
-  until the surrounding layer ends. `core/shell/host.rs:214-221`, `core/ui/mod.rs:391-395`. Cure: restore the
+  until the surrounding layer ends. `core/shell/host.rs:216-223`, `core/ui/mod.rs:449-453`. Cure: restore the
   clip depth after the guarded call.
 - **Not every call into a module is guarded against a panic.** `new()` (`core/shell/mod.rs:291, 416, 452`) and
-  `tile()` and `hotkeys()` as asked by Home and Settings (`core/shell/host.rs:162-171`) and by the hotkey sync
+  `tile()` and `hotkeys()` as asked by Home and Settings (`core/shell/host.rs:164-173`) and by the hotkey sync
   (`core/shell/mod.rs:521`) are not. A panic there ends the island. All of them return constants or
   near-constants today. Leaving `new()` unguarded was accepted.
 - **Text drawing after a caught panic was never examined.** If a module panics inside a text call, the text
@@ -48,7 +48,7 @@ only the ones that matter most are repeated here.
 - **The load readout says it began at time 0** (`core/modules/stats.rs:157`), so switching it on never ends the
   user's pick. It outranks only the clock, so nobody is likely to notice. Cure: note when it was switched on.
 - **`Sim::key` asks the simulator's own copy of the focus flag** and not `state()["focus"]`
-  (`core/sim/mod.rs:347-354`). If the two ever differ, a test sends keys the island would not get.
+  (`core/sim/mod.rs:350-357`). If the two ever differ, a test sends keys the island would not get.
 
 ## Home and Settings views
 
@@ -64,30 +64,46 @@ only the ones that matter most are repeated here.
   text the row showed before, and no reason (`core/shell/views/shortcuts.rs:91-96`), so it looks as if the keys
   had not arrived.
 - **Size does not show a hand-set value.** With `scale` 1.2 in the file, 115% is lit, and a click on it writes
-  nothing, so the size cannot be made exactly 115% that way. `core/shell/views/settings.rs:243-250`.
+  nothing, so the size cannot be made exactly 115% that way. `core/shell/views/settings.rs:247-254`.
 - **Two lines of explanation can end in an ellipsis**: "Windows or another app already uses this." beside a
   combination of five keys (`core/shell/views/shortcuts.rs:34`), and the Clipboard module's line, which
   measures 358 of the 352 pixels it has in the simulator's fallback font (`core/modules/clipboard.rs:21`).
   The font of Windows was not measured for the second.
 - **A module's slider can save a value a hair outside its limits.** The value is clamped and then rounded to four
-  decimals. `core/shell/views/settings.rs:449-452`. No module has a limit with more decimals than that. Cure:
+  decimals. `core/shell/views/settings.rs:453-456`. No module has a limit with more decimals than that. Cure:
   clamp last.
 - **No test draws a choice without entries or a slider whose limits are the wrong way round**
-  (`core/shell/views/tests.rs:771`; a slider with equal limits is covered).
+  (`core/shell/views/tests.rs:772`; a slider with equal limits is covered).
 - **Small layout and test debts.** Home notes its tiles for the simulator through a thread-local in the product's
   drawing code (`core/shell/views/home.rs:14-17`). Two views tests leave a folder in the temp directory when an
-  assertion fails early (`core/shell/views/tests.rs:363, 667`). The stand-in modules on the sheets still have
+  assertion fails early (`core/shell/views/tests.rs:364, 668`). The stand-in modules on the sheets still have
   old wording, "A pulse on copy" and "in flight" (`core/shell/views/standins.rs:99, 113`).
 
 ## Render kit
 
 - **A press can start a drag of a shelf file instead of pressing its button.** The buttons "show in folder" and
   "remove" exist only while the pointer is over the file (`core/modules/shelf.rs:221-229`), and a click belongs
-  to what is drawn where the press began (`core/ui/mod.rs:434-438`). If the island stalls and the pointer has
+  to what is drawn where the press began (`core/ui/mod.rs:518-522`). If the island stalls and the pointer has
   left the file by the next frame, the button is not drawn, the file under it takes the press, and a file drag
   begins. Cure: draw the buttons' click areas also while a press that began on them is down.
+- **The keyboard does not reach "show in folder" and "remove" on the shelf.** Tab stops at what is drawn, and the
+  two are drawn only under the pointer. With keys a file can be opened and the shelf cleared; a file cannot be
+  removed, shown in its folder or dragged out. Cure: draw the two for the marked file too, for which the kit must
+  first say where the mark is (`Response` has no word for it, `core/ui/mod.rs`). README names the limit. Outside
+  a view nothing takes keys: the bubble and a banner are clicked, and only the wheel changes what the pill shows.
+- **Screen readers see nothing.** The keyboard's mark is only drawn: the window has no UI Automation tree, so
+  Narrator reads neither the views nor where the mark is. Not in this version.
+- **An arrow key moves a slider by 5% of its range, whatever the setting's step**, as a notch of the wheel does.
+  Media's "Seconds to stay after a pause" goes 15 s a press though its steps are 5 s, so keys set only every third
+  value (counted from where it stands, or from an end with Home or End). A step of a tenth of the range or more
+  would not move at all; no option has one today. `core/shell/views/settings.rs` (`slider`),
+  `core/ui/widgets.rs` (`slider`). Cure: give `Ui::slider` the step.
+- **Tab goes by what the last frame drew, in the order it was drawn.** (a) The shelf draws only the rows in sight
+  and one more either way (`core/modules/shelf.rs:176-179`): Tab goes on through all of them, but Shift+Tab from
+  "Clear" lands on the last file drawn and not on the last file. (b) The mark on the slider of a muted app is as
+  faint as the slider, being drawn in its layer (`core/modules/volume.rs:140`).
 - **A list that changes in the frame of a press is hit in its new order.** The widget is found from the drawn
-  layout of that frame, so the press can go to the row that has just moved there. `core/ui/mod.rs:427-449`.
+  layout of that frame, so the press can go to the row that has just moved there. `core/ui/mod.rs:511-543`.
   A drag that is already held is not affected.
 - **Two blobs above each other lose the neck between them when the shadow is small.** Rows that neither blob
   reaches are skipped. `core/gfx/glass.rs:488-500`. The island never stacks its glass that way today. Cure: when
@@ -105,15 +121,24 @@ only the ones that matter most are repeated here.
 ### Scripts, app progress and downloads
 
 - **A failure can wait behind long messages.** Announcements take strict turns, so one `isle notify --seconds 60`
-  holds back a failed build for a minute unless it is clicked away. `core/modules/activities.rs:347-351`.
+  holds back a failed build for a minute unless it is clicked away. `core/modules/activities.rs:404-408`.
   Accepted when the rule "one after another" was chosen.
 - **Waiting failures have no limit.** A script that fails every second builds a queue that goes on for as long as
-  it takes to show them all, four seconds each, and grows in memory. `core/modules/activities.rs:353-362`. Way
+  it takes to show them all, four seconds each, and grows in memory. `core/modules/activities.rs:410-419`. Way
   out: `isle activity clear`. Accepted with the rule "a failure is never dropped".
 - **An activity whose script was killed stays until someone dismisses it**, and starting its id again keeps the
-  old progress, subtitle and running time. `core/modules/activities.rs:378-389`. It also happens by itself when
+  old progress, subtitle and running time. `core/modules/activities.rs:435-463`. It also happens by itself when
   a process id comes round again, since `isle run` and `isle pipe` use it as the id. The guide says so and gives
   the cure (`end --cancel` first).
+- **A question can be answered only in the open list.** Nothing drawn in the pill or in a banner can be clicked,
+  so the buttons are in the list alone (`core/modules/activities.rs:291-301`). The list opens by itself once,
+  without the keyboard, and closes after 8 seconds if the pointer does not come: keys answer only in a list that
+  was opened by hand. After that nothing calls the user back: the question is one pill among others, behind
+  whatever has a higher priority, and a second question that arrives while the list is open gets only what is
+  left of that time. Way on: buttons in the banner, once a banner can take a click.
+- **A click on a question can reach nobody.** When the program that asked was killed, its question stays, and
+  the label of the click waits until `clear`, the next start of that id, or 64 newer answers
+  (`core/modules/activities.rs:553-560`). Nothing on the island says that nobody is listening. The guide says so.
 - **The list of finished downloads opens only while another download is running.** The "Downloaded" banner is the
   way to the file for 5 seconds; after that there is none until the next download.
   `core/modules/downloads.rs:238-251`. Cure in the same style as App progress: a tile on Home.
@@ -130,9 +155,9 @@ only the ones that matter most are repeated here.
   view. `core/modules/progress.rs:194-196`.
 - **A file of 1 to 51 bytes is shown as "0.0 KB".** `core/modules/activities/kit.rs:119-131`.
 - **Layout debts.** The kit has its own copy of the island's numbers for the traveling segment and of the widest
-  banner, 440 (`core/modules/activities/kit.rs:22-29`, `core/shell/mod.rs:52-55, 1020`): change one and the bubble
+  banner, 440 (`core/modules/activities/kit.rs:22-29`, `core/shell/mod.rs:52-55, 1026`): change one and the bubble
   no longer moves like the edge. The icon for a message in the open list can never be drawn, since messages are
-  not in the list (`core/modules/activities.rs:228`, `ranked`). The activities, downloads and progress views
+  not in the list (`core/modules/activities.rs:257`, `ranked`). The activities, downloads and progress views
   repeat the same scroll preamble, and their tests the same helpers.
 
 ### Media and sound
@@ -143,7 +168,7 @@ only the ones that matter most are repeated here.
 - **Silence under a cover keeps the capture open.** The countdown runs only on frames of sound, and none come while
   the player is silent. `core/modules/media.rs:196-200, 234-237`. Costs a little processor time, not a wrong picture.
 - **A drag of the master volume goes on on another device** when the default output changes during it: the next
-  move sets the new device's volume. `core/modules/volume.rs:228-236` (the slider's id is always "master").
+  move sets the new device's volume. `core/modules/volume.rs:230-238` (the slider's id is always "master").
   Cure: make the device's id part of the slider's.
 - **Muting the microphone in the Sound view is announced as if it came from outside**: close the view within two
   seconds and the pill says "Microphone muted". `core/modules/mic.rs:71-86`. The module API has no way to tell a
@@ -151,10 +176,10 @@ only the ones that matter most are repeated here.
 - **Two sessions of one app count as one.** The second is not shown, and commands go to the first.
   `core/modules/media.rs:255-258`, `win/providers/media.rs:492`. Windows gives both the same id.
 - **The player can reopen on the session it showed last** instead of the one on the island, if it is opened
-  again before the island has drawn the pill (through another module's banner). `core/modules/media.rs:677-681`.
+  again before the island has drawn the pill (through another module's banner). `core/modules/media.rs:675-679`.
 - **The level bar can blink on a jump straight to 0%.** The bar follows a spring that swings a little past its
   target, and any value above 0 is drawn as a dot. `core/modules/volume.rs:109-111`,
-  `core/ui/widgets.rs:219-221`. Not settled: render the pill frame by frame from 50% to 0%.
+  `core/ui/widgets.rs:246-248`. Not settled: render the pill frame by frame from 50% to 0%.
 
 ### Clipboard, notifications, shelf
 
@@ -402,21 +427,32 @@ only the ones that matter most are repeated here.
 ## Command line
 
 - **`isle` panics when nobody reads its error output any more**, for example `isle nonsense 2>&1 | more` closed early.
-  Exit code 101 and a Rust message. `win/bin/isle.rs:91-107`, `win/cli/mod.rs:34, 146`, `win/cli/run.rs:39, 59`.
+  Exit code 101 and a Rust message. `win/bin/isle.rs:92-108`, `win/cli/mod.rs:37, 149`, `win/cli/run.rs:39, 59`.
   Normal output is safe. Cure: write errors as `print` writes output.
 - **`isle` and `isle-app` panic on an argument that is not valid Unicode**, such as some old file names.
-  `win/bin/isle.rs:242`, `win/bin/isle-app.rs:18`. Cure: `args_os`.
+  `win/bin/isle.rs:243`, `win/bin/isle-app.rs:18`. Cure: `args_os`.
 - **`isle pipe` stops at a write of zero bytes** by the program before it, as if the input had ended, and cuts off the
   rest. `win/cli/pipe.rs:50-51`. Ruled out: Windows gives the same answer for a closed pipe.
 - **A pipe stopped with Ctrl+C can end as done** if the input ends before the signal is noted.
   `win/cli/pipe.rs:21-23`.
+- **`isle ask` does not outlive the island.** When Isle quits, it ends with code 3, or with code 1 and "the island
+  closed the connection without answering" if that happens in the middle of an exchange, and it does not ask again
+  on the island that starts next, as `isle run` does with its activity. One look that Isle does not answer in
+  time ends it as well, with code 1 and the reason: it is not tried again. `win/cli/question.rs:74-80`. The guide
+  says so.
+- **A label outside ASCII comes back changed in Windows PowerShell 5.1.** `isle ask` prints UTF-8, and that shell
+  reads a program's output in the console's code page: seen with code page 437, where `Löschen` came back eight
+  characters long. The guide gives two ways round it.
+- **`isle debug key` holds no modifier**, and neither does the `key:` step of a test script
+  (`win/host/debug.rs:85`, `win/shell/harness.rs:224`). Shift+Tab cannot be played on a test island, nor a
+  combination with Ctrl, Alt or Win for a row of the Shortcuts page.
 - **One test runs a `.vbs` file through whatever is registered for it.** On a PC where that is an editor, the test opens
-  the editor and hangs. `crates/isle-win/tests/cli.rs:456-464`.
+  the editor and hangs. `crates/isle-win/tests/cli.rs:561-569`.
 
 ## Documentation and repository
 
 - **The test that compares the guide's error table with the island leaves out the timers**: `too many timers` and
-  `clear`. Both are in the code now. `crates/isle-win/tests/cli.rs:991-994`.
+  `clear`. Both are in the code now. `crates/isle-win/tests/cli.rs:1136-1139`.
 - **The module guide does not mention the shared state file** (`core/modules/state.rs`), so the next module that keeps
   something may write its own and lose the handling of unreadable files. `docs/MODULES.md`.
 - **A sentence is slightly off.** README says that finished timers count until they are cleared; they also go when a
@@ -430,6 +466,9 @@ These were tested only in the simulator, by unit tests or not at all. The test i
 no hotkeys and never take the keyboard, so none of this could be seen there.
 
 - A real click on the pill, Escape, wheel and hover, and the keyboard handed to the island and back to the app before.
+- Tab, Shift+Tab, Enter, Space and the arrows from a real keyboard, in a view that has it after a click or a hotkey.
+  A test island was handed Tab, Left, Enter, Space and Escape with `isle debug key` and did what they ask; Shift
+  cannot be held that way.
 - The pill staying above the taskbar after a click on the taskbar; Explorer restarting; a taskbar that hides itself.
 - Hotkeys pressed in another app; binding from Settings opened by the tray menu; pressing a combination that is already
   bound into a waiting row; holding a combination for a second after binding it to "Open or close the island".
@@ -460,4 +499,7 @@ no hotkeys and never take the keyboard, so none of this could be seen there.
 - A real sign-out or shutdown right after a setting was changed.
 - A second monitor.
 - PowerShell 7.3 quoting, Git Bash, scheduled tasks and SSH, as the guide describes them. A coding agent's hook file.
+- A question answered by a person: whether the list that opens by itself is noticed in the middle of other work,
+  whether 8 seconds are enough to get to it, and a real click on a button. On a test island the buttons were
+  clicked with `isle debug click` only. `isle ask` as a coding agent's permission hook.
 - Downloads or shelf on a network share that is away; the block in Task Manager's Startup page.

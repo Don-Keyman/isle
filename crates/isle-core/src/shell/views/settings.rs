@@ -121,7 +121,7 @@ pub(super) fn words(ui: &mut Ui, row: Rect, label: &str, caption: &str, ink: Col
 /// The click target of a row that does something when clicked: lit under the pointer as
 /// tiles are, and nothing at rest.
 pub(super) fn lit(ui: &mut Ui, id: impl Hash, area: Rect) -> Response {
-    let response = ui.interact(id, area);
+    let response = ui.interact_with_radius(id, area, THEME.radius_small);
     let fill = match response {
         Response { pressed: true, .. } => THEME.tile_pressed,
         Response { hovered: true, .. } => THEME.tile_hover,
@@ -166,6 +166,10 @@ fn slider(ui: &mut Ui, id: impl Hash, row: Rect, label: &str, caption: &str, ran
     if !ranged || !ui.slider(id, bar.inset_xy(0.0, (ROW - CONTROL) / 2.0), &mut at) {
         return None;
     }
+    // shortcut: an arrow key, like a notch of the wheel, moves the slider by 5% of the range and
+    // not by `step`: by several steps where they are finer, and not at all where one is a tenth
+    // of the range or more (no option of today); give `Ui::slider` the step when keys must
+    // reach every value.
     let reach = at * (max - min);
     let value = (min + if step > 0.0 { (reach / step).round() * step } else { reach }).clamp(min, max);
     (value != now).then_some(value)
@@ -606,7 +610,11 @@ mod tests {
             fits(caption, 90.0, 12.0);
         }
         let names = IDLE.iter().map(|choice| choice.1).chain(SIZES.iter().map(|choice| choice.1)).chain(EDGES.iter().map(|choice| choice.1));
-        assert!(gfx.measure("100%", &THEME.secondary(THEME.body)).w <= NUMBER - 6.0);
+        let widest = gfx.measure("100%", &THEME.secondary(THEME.body)).w;
+        // In the font of Windows, the one people see, the number keeps 6 clear of the slider. A
+        // stand-in is wider (Inter 4.1: 39.5 of the 44) and only has to stay out of the slider.
+        let clear = if gfx.family().starts_with("Segoe") { 6.0 } else { 0.0 };
+        assert!(widest <= NUMBER - clear, "\"100%\" is {widest} wide in {:?}: more than {NUMBER} less {clear}", gfx.family());
         for name in names.chain(ALIGNS.iter().map(|choice| choice.1)).chain(TASKBAR.iter().map(|choice| choice.1)) {
             // (a segment keeps 6 clear at each end of its name)
             let width = gfx.measure(name, &THEME.primary(THEME.small)).w;

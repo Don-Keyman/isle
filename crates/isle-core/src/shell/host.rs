@@ -81,6 +81,7 @@ pub(crate) struct Facts {
     pub wall: WallClock,
     pub visible: bool,
     pub home_open: bool,
+    pub any_view_open: bool,
 }
 
 impl Facts {
@@ -100,6 +101,7 @@ impl Facts {
             data_dir: env.data_dir.as_deref(),
             visible: self.visible,
             home_open: self.home_open,
+            any_view_open: self.any_view_open,
             view,
             meta,
             out,

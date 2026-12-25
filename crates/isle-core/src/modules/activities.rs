@@ -11,6 +11,10 @@
 //! ours to spread. So an error text repeats at most 64 characters of a value, and nothing
 //! of an argument that takes any text (people's own words travel in those): for these it
 //! says what was expected instead, `bad subtitle: not text`.
+//!
+//! An activity can ask something: `buttons` puts up to three under it in the open view, and
+//! the label of the one that is clicked waits here until `answer` collects it. No request
+//! is held open for that. Each is answered at once, and whoever asked asks again.
 
 pub(super) mod kit;
 mod scenarios;
@@ -30,7 +34,7 @@ use serde_json::{json, Value};
 static META: ModuleMeta = ModuleMeta {
     id: "activities",
     name: "Live activities",
-    about: "Progress and messages that scripts and tools post.",
+    about: "Progress, messages and questions that scripts and tools post.",
     icon: Icon::Activity,
     default_enabled: true,
     hidden: false,
@@ -68,6 +72,23 @@ const HEAD: f32 = 28.0;
 const COLUMN: f32 = 28.0;
 const LINE: f32 = 18.0;
 const BAR_BAND: f32 = 14.0;
+/// The buttons of one that asks: how many at most, and how long a label. In the open view
+/// their row: the space over it, its height, and the space between two.
+const BUTTONS_MAX: usize = 3;
+const LABEL_MAX: usize = 20;
+const BUTTONS_TOP: f32 = 8.0;
+const BUTTON: f32 = 36.0;
+const BUTTON_GAP: f32 = 8.0;
+/// A click on a button counts once the buttons have been up this long. The list opens by
+/// itself, perhaps under a click that was on its way to something else: that is no answer.
+const HEEDED_AFTER: f64 = 0.5;
+
+/// What a click in an activity's block of the open view asks for.
+enum Act {
+    Dismiss,
+    /// The button with this number was clicked.
+    Answer(usize),
+}
 
 /// What is said once something is over. One at a time shows, each for its whole time.
 #[derive(Clone, Copy)]
@@ -109,6 +130,10 @@ struct Item {
     eta: Option<(f64, f64)>,
     priority: u8,
     started: f64,
+    /// What it asks: the labels of its buttons. Empty: it asks nothing.
+    buttons: Vec<String>,
+    /// When its buttons were put up.
+    asked: f64,
     /// It has ended, or it is a message.
     over: Option<Over>,
 }
@@ -127,6 +152,8 @@ impl Item {
             eta: None,
             priority: 50,
             started: now,
+            buttons: Vec::new(),
+            asked: now,
             over: None,
         }
     }
@@ -201,14 +228,16 @@ impl Item {
     /// How tall its block in the open view is.
     fn height(&self) -> f32 {
         let detail = if self.detail.is_empty() { 0.0 } else { LINE };
+        let bar = if self.progress.is_some() || self.indeterminate { BAR_BAND } else { 0.0 };
+        let buttons = if self.buttons.is_empty() { 0.0 } else { BUTTONS_TOP + BUTTON };
         match self.over {
             Some(_) => HEAD + detail,
-            None => HEAD + detail + if self.progress.is_some() || self.indeterminate { BAR_BAND } else { 0.0 } + LINE,
+            None => HEAD + detail + bar + LINE + buttons,
         }
     }
 
-    /// Draws its block in the open view. True when its dismiss button was clicked.
-    fn draw_block(&self, ui: &mut Ui, block: Rect) -> bool {
+    /// Draws its block in the open view, and says what was clicked in it.
+    fn draw_block(&self, ui: &mut Ui, block: Rect) -> Option<Act> {
         let now = ui.now();
         let small = THEME.secondary(THEME.small);
         let (head, rest) = block.split_top(HEAD);
@@ -229,7 +258,7 @@ impl Item {
             }
             ui.label(head, &self.title, &THEME.primary(THEME.body));
             ui.label(line(LINE), &self.detail, &small);
-            return false;
+            return None;
         }
         ui.icon(mark, self.icon, self.accent());
         let (head, dismiss) = head.split_right(HEAD);
@@ -258,8 +287,23 @@ impl Item {
             ui.label_in(times, &format!("{} left", kit::clock(left)), Align::Right, &small);
         }
         ui.wake_in(self.next_second(now));
+        let mut act = None;
+        // what it asks: the answers side by side, each as wide as the others
+        if !self.buttons.is_empty() {
+            let row = line(BUTTONS_TOP + BUTTON).split_top(BUTTONS_TOP).1;
+            let width = (row.w - BUTTON_GAP * (self.buttons.len() - 1) as f32) / self.buttons.len() as f32;
+            let heeded = now - self.asked >= HEEDED_AFTER;
+            for (i, label) in self.buttons.iter().enumerate() {
+                if ui.button(("answer", i), Rect { x: row.x + (width + BUTTON_GAP) * i as f32, w: width, ..row }, label) && heeded {
+                    act = Some(Act::Answer(i));
+                }
+            }
+        }
         // (out into the panel's padding, so that the cross ends where the bar does)
-        ui.icon_button("dismiss", Rect { x: dismiss.x + 9.0, ..dismiss }, Icon::X)
+        if ui.icon_button("dismiss", Rect { x: dismiss.x + 9.0, ..dismiss }, Icon::X) {
+            act = Some(Act::Dismiss);
+        }
+        act
     }
 }
 
@@ -318,11 +362,24 @@ fn required<'a>(args: &'a Value, name: &str) -> Result<&'a str, String> {
     text(args, name)?.filter(|text| !text.trim().is_empty()).ok_or_else(|| format!("missing {name}"))
 }
 
+/// The labels of the buttons, trimmed: a list of `least` to three texts of 1 to 20
+/// characters each. Labels are people's own words, so the refusal repeats none of them.
+fn buttons(args: &Value, least: usize) -> Result<Option<Vec<String>>, String> {
+    let Some(value) = given(args, "buttons") else { return Ok(None) };
+    let label = |label: &Value| Some(label.as_str()?.trim().to_string()).filter(|label| (1..=LABEL_MAX).contains(&label.chars().count()));
+    let labels = value.as_array().and_then(|list| list.iter().map(label).collect::<Option<Vec<_>>>());
+    let labels = labels.filter(|labels| (least..=BUTTONS_MAX).contains(&labels.len()));
+    labels.map(Some).ok_or_else(|| "bad buttons: not a list of one to three short texts".into())
+}
+
 #[derive(Default)]
 struct Activities {
     items: Vec<Item>,
     /// Counts endings and messages, for their keys.
     serial: u64,
+    /// The buttons that were clicked and not asked about yet, the oldest first: the id of
+    /// the activity and the label. There are never more than activities can run.
+    answers: Vec<(String, String)>,
 }
 
 impl Activities {
@@ -367,7 +424,7 @@ impl Activities {
 
     /// `start` and `update`: changes the running activity `args` names. `start` makes it if
     /// it is not there.
-    fn change(&mut self, args: &Value, now: f64, start: bool) -> Result<(), String> {
+    fn change(&mut self, args: &Value, cx: &mut Cx, start: bool) -> Result<(), String> {
         let id = required(args, "id")?;
         if start {
             if id.chars().count() > ID_MAX {
@@ -380,14 +437,42 @@ impl Activities {
             Some(at) => self.items[at].clone(),
             None if !start => return Err(unknown(id)),
             None if self.items.iter().filter(|item| item.over.is_none()).count() >= RUNNING_MAX => return Err("too many activities".into()),
-            None => Item::new(format!("run:{id}"), id, now),
+            None => Item::new(format!("run:{id}"), id, cx.now),
         };
-        item.apply(args, now)?; // on a copy: a request that is refused changes nothing
+        let asked = !item.buttons.is_empty();
+        item.apply(args, cx.now)?; // on a copy: a request that is refused changes nothing
+        // (`update` may take the buttons away with an empty list; `start` has none to take)
+        if let Some(buttons) = buttons(args, start as usize)? {
+            item.buttons = buttons;
+        }
+        if !asked && !item.buttons.is_empty() {
+            item.asked = cx.now;
+            // A question that is new opens the view, where its buttons are, so that it is seen.
+            // Not over a view that is open, whoever's it is: what the user has open is not taken away.
+            if !cx.any_view_open {
+                cx.open(&item.key);
+            }
+        }
         match at {
             Some(at) => self.items[at] = item,
-            None => self.items.push(item),
+            None => {
+                // a new run: what the one before was answered is not an answer to this one
+                self.answers.retain(|(answered, _)| answered != id);
+                self.items.push(item);
+            }
         }
         Ok(())
+    }
+
+    /// `answer`: the label of the button that was clicked, once. Null while it still runs
+    /// and nobody has clicked.
+    fn answer(&mut self, args: &Value) -> Result<Value, String> {
+        let id = required(args, "id")?;
+        let label = match self.answers.iter().position(|(answered, _)| answered == id) {
+            Some(at) => Some(self.answers.remove(at).1),
+            None => self.running(id).map(|_| None).ok_or_else(|| unknown(id))?,
+        };
+        Ok(json!({ "answer": label }))
     }
 
     fn end(&mut self, args: &Value, now: f64) -> Result<(), String> {
@@ -447,7 +532,7 @@ impl Activities {
         }
         let body = ui.rect().inset(THEME.pad_panel);
         let content = blocks.iter().map(|item| item.height() + BLOCK_GAP).sum::<f32>() - BLOCK_GAP;
-        let mut dismissed = None;
+        let mut clicked = None;
         // (the scroll area runs 10 px into the panel's padding, where its thumb then sits)
         ui.scroll("activities", Rect { w: body.w + 10.0, ..body }, content, |ui| {
             // a panel is never under 120 high: in one that is taller than its content, that sits in the middle
@@ -456,14 +541,23 @@ impl Activities {
                 let block = Rect { x: body.x, y, w: body.w, h: item.height() };
                 y += block.h + BLOCK_GAP;
                 ui.scope(&item.key, |ui| {
-                    if item.draw_block(ui, block) {
-                        dismissed = Some(item.key.clone());
+                    if let Some(act) = item.draw_block(ui, block) {
+                        clicked = Some((item.key.clone(), act));
                     }
                 });
             }
         });
-        if let Some(key) = dismissed {
-            self.items.retain(|item| item.key != key);
+        // Dismissed or answered, it goes at once and without an announcement: the click was
+        // the user's own act.
+        let Some((key, act)) = clicked else { return };
+        let Some(at) = self.items.iter().position(|item| item.key == key) else { return };
+        let mut item = self.items.remove(at);
+        if let Act::Answer(button) = act {
+            self.answers.push((item.id, item.buttons.swap_remove(button)));
+            // nobody may ever ask: the oldest makes way
+            if self.answers.len() > RUNNING_MAX {
+                self.answers.remove(0);
+            }
         }
     }
 }
@@ -503,13 +597,15 @@ impl Module for Activities {
         let now = cx.now;
         let done = |result: Result<(), String>| result.map_or_else(Response::err, |()| Response::ok());
         let answer = match cmd {
-            "start" => done(self.change(args, now, true)),
-            "update" => done(self.change(args, now, false)),
+            "start" => done(self.change(args, cx, true)),
+            "update" => done(self.change(args, cx, false)),
             "end" => done(self.end(args, now)),
             "notify" => done(self.notify(args, now)),
+            "answer" => self.answer(args).map_or_else(Response::err, Response::data),
             "list" => Response::data(json!({ "activities": self.list(now) })),
             "clear" => {
                 self.items.clear();
+                self.answers.clear();
                 Response::ok()
             }
             _ => return None,

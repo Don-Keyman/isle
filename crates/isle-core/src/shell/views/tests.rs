@@ -13,12 +13,13 @@ use crate::app::Env;
 use crate::config::{Config, IdleStyle};
 use crate::geom::RectI;
 use crate::gfx::{Gfx, Icon};
-use crate::modules::{clock, Cx, Module, ModuleMeta, TileSpan, REGISTRY};
-use crate::shell::tests::{glass, logged, sim as probes, view};
+use crate::modules::{clock, demo, Cx, Module, ModuleMeta, TileSpan, REGISTRY};
+use crate::shell::tests::{glass, logged, sim as probes, view, view_script, Scripted};
 use crate::sim::Sim;
 use crate::sys::{Capability, Command, DisplayInfo, HotkeySpec, Key, PresenceState, SysEvent};
 use crate::ui::THEME;
 use serde_json::{json, Value};
+use std::cell::Cell;
 
 // ---- Home ----
 
@@ -1185,4 +1186,247 @@ fn only_the_actions_of_modules_that_are_on_are_listed() {
     click(&mut sim, 200.0, HOME);
     chord(&mut sim, Key::Other(0x50), "ca");
     assert_eq!(bound(&mut sim), [("home".to_string(), "Ctrl+Alt+P".to_string()), ("other".to_string(), "Ctrl+Alt+O".to_string())]);
+}
+
+// ---- The keyboard ----
+
+thread_local! {
+    /// Where the keyboard's mark is in Home or Settings, as the last frame drew it: on which
+    /// of the view's controls, counted in the order they are drawn, and how many there are.
+    static MARK: Cell<(Option<usize>, usize)> = const { Cell::new((None, 0)) };
+}
+
+/// Has every frame of Home and of Settings say where the mark is, until the test is over.
+fn marks() -> Scripted {
+    view_script(|_, ui, _| MARK.set(ui.marked()))
+}
+
+/// A key as the island gets one. No key reaches a view that does not hold the keyboard:
+/// the test says that this one does, in the island's own word for it, which is also what
+/// `chord` goes by.
+fn press(sim: &mut Sim, key: Key, held: &str) {
+    assert_eq!(sim.state()["focus"], "held", "{key:?} would be another app's key");
+    chord(sim, key, held);
+}
+
+/// The control the mark is on after this key.
+fn mark_after(sim: &mut Sim, key: Key, held: &str) -> Option<usize> {
+    press(sim, key, held);
+    MARK.get().0
+}
+
+/// Tab once round the open view of the island's own, and Shift+Tab once back: every
+/// control is marked once on the way, in the order they are drawn, and after the last
+/// comes the first. Says how many controls there are.
+fn round(sim: &mut Sim) -> usize {
+    let (before, controls) = MARK.get();
+    assert!(before.is_none() && controls > 0, "no mark before a key asks for one, in a view that has controls: {before:?} of {controls}");
+    let mut walk = |held: &str| -> Vec<Option<usize>> { (0..=controls).map(|_| mark_after(sim, Key::Tab, held)).collect() };
+    let forth: Vec<_> = (0..controls).chain([0]).map(Some).collect();
+    assert_eq!(walk(""), forth, "Tab, once round and one more");
+    let back: Vec<_> = (0..controls).rev().chain([controls - 1]).map(Some).collect();
+    assert_eq!(walk("s"), back, "Shift+Tab, from the first");
+    assert_eq!(MARK.get().1, controls, "the mark adds no control and takes none away");
+    controls
+}
+
+#[test]
+fn tab_goes_round_home_as_it_is_read_and_space_opens_the_marked_tile() {
+    let _marks = marks();
+    // one column, both columns, one column: the third tile moves up beside the first, and has a slider in it
+    let mut sim = Sim::new().with_modules(&[clock::new, standin::<1>, standin::<0>, demo::new]);
+    sim.enable("demo");
+    assert!(sim.ipc("demo", "tile", json!({ "span": 1 })).ok);
+    sim.run(0.5);
+    let at = sim.pill_center();
+    sim.right_click(at.x, at.y);
+    sim.run(1.0);
+    assert_eq!(round(&mut sim), 5, "the gear, a tile, the slider in the tile beside it and that tile, the tile below");
+    // The round ended on the last. One back is the tile that moved up: Tab goes by rows, as the eye does.
+    assert_eq!(mark_after(&mut sim, Key::Tab, "s"), Some(3));
+    press(&mut sim, Key::Space, "");
+    assert_eq!(view(&mut sim).as_deref(), Some("demo"), "Space on a tile is a click on it");
+
+    // the mark went with the view: Home opens again without one, and Tab begins at the gear
+    press(&mut sim, Key::Escape, "");
+    sim.run(0.6);
+    sim.right_click(at.x, at.y);
+    sim.run(1.0);
+    assert_eq!((view(&mut sim).as_deref(), MARK.get()), (Some("home"), (None, 5)));
+    assert_eq!(mark_after(&mut sim, Key::Tab, ""), Some(0));
+    press(&mut sim, Key::Enter, "");
+    assert_eq!(view(&mut sim).as_deref(), Some("settings"), "Enter on the gear");
+    assert_eq!(MARK.get().0, None, "and no mark comes along to Settings");
+}
+
+#[test]
+fn tab_brings_a_tile_below_the_fold_into_sight() {
+    let mut sim = Sim::new().with_modules(TWELVE);
+    sim.run(0.5);
+    let at = sim.pill_center();
+    sim.right_click(at.x, at.y);
+    sim.run(1.0);
+    assert_eq!(sim.tile_center("privacy"), None, "the last tile, two rows below what Home shows");
+    // from nowhere Shift+Tab goes to the last control
+    press(&mut sim, Key::Tab, "s");
+    sim.run(0.6);
+    assert!(sim.tile_center("privacy").is_some(), "the grid came up with the mark");
+    press(&mut sim, Key::Enter, "");
+    assert_eq!(view(&mut sim).as_deref(), Some("privacy"));
+}
+
+#[test]
+fn in_a_modules_view_the_mark_presses_its_controls_and_what_is_typed_stays_the_modules() {
+    let mut sim = probes();
+    sim.run(0.5);
+    sim.click_pill();
+    sim.run(1.0);
+    assert_eq!(view(&mut sim).as_deref(), Some("probe"));
+    logged();
+    // nothing is marked: Enter and Space are keys like any other, and the module reads them
+    for key in [Key::Enter, Key::Space, Key::Char('b')] {
+        press(&mut sim, key, "");
+    }
+    assert_eq!(logged(), ["key Enter", "key Space", "key Char('b')"]);
+    // Tab is never the module's. It marks the view's first control, the button that pokes.
+    press(&mut sim, Key::Tab, "");
+    assert!(logged().is_empty());
+    for key in [Key::Enter, Key::Space, Key::Char('b')] {
+        press(&mut sim, key, "");
+    }
+    assert_eq!(logged(), ["poked in view probe", "poked in view probe", "key Char('b')"], "Enter and Space press it and are not typed");
+    press(&mut sim, Key::Tab, "");
+    press(&mut sim, Key::Enter, "");
+    assert_eq!(logged(), ["file clicked"], "the next control, a tile");
+
+    // a press of the mouse takes the mark away: Enter is typed again
+    let panel = glass(&mut sim, "glass");
+    sim.click(panel.center().x, panel.y + 40.0);
+    sim.run(0.1);
+    press(&mut sim, Key::Enter, "");
+    assert_eq!(logged(), ["poked in view probe", "key Enter"]);
+
+    // The last control closes the view. Opened again it has the same controls and no mark:
+    // the Enter that closed it would close it again.
+    press(&mut sim, Key::Tab, "s");
+    press(&mut sim, Key::Enter, "");
+    assert_eq!(view(&mut sim), None);
+    sim.run(0.6);
+    sim.click_pill();
+    sim.run(1.0);
+    logged();
+    press(&mut sim, Key::Enter, "");
+    assert_eq!((view(&mut sim).as_deref(), logged()), (Some("probe"), vec!["key Enter".to_string()]));
+}
+
+#[test]
+fn tab_goes_round_every_page_of_settings() {
+    let _marks = marks();
+    // (with a folder for its data About has a button; nothing is written there)
+    let folder = std::env::temp_dir().join(format!("isle-views-keyboard-{}", std::process::id()));
+    let mut sim = Sim::new().with_modules(&[clock::new, standin::<0>, standin::<4>]).with_env(Env { data_dir: Some(folder), ..Env::default() });
+    sim.run(0.3);
+    open_settings(&mut sim);
+    // General: the chevron and the four tabs, as on every page, then every choice, the slider and every switch of its rows
+    assert!(round(&mut sim) >= 5 + 22, "also the rows below the fold");
+    // Each page is begun with a click on its tab, and a press of the mouse takes the mark away.
+    // Modules: two rows that open options, a switch each, and the switch of a module without options.
+    // Shortcuts: the island's two actions and the three of a stand-in. About: its button.
+    for (page, controls) in [(1, 5 + 5), (2, 5 + 5), (3, 5 + 1)] {
+        click(&mut sim, tab(page).0, tab(page).1);
+        assert_eq!(round(&mut sim), controls, "page {page}");
+    }
+    sim.run(2.0);
+    assert!(!sim.update().redraw && !sim.update().animating, "the mark keeps nothing awake: {:?}", sim.update());
+
+    // Enter on a module's row opens its options under it, and they are more stops on the way
+    click(&mut sim, tab(1).0, tab(1).1);
+    (0..6).for_each(|_| press(&mut sim, Key::Tab, ""));
+    press(&mut sim, Key::Enter, "");
+    assert_eq!(MARK.get(), (Some(5), 5 + 5 + 4), "the clock's: a choice of two and two switches");
+    // past its switch to the second choice, 24-hour
+    (0..3).for_each(|_| press(&mut sim, Key::Tab, ""));
+    press(&mut sim, Key::Space, "");
+    assert_eq!(get(&mut sim, "modules.clock.format"), "24h");
+    // round by the end of the list, the chevron and the tabs to the row again: Enter closes what it opened
+    (0..11).for_each(|_| press(&mut sim, Key::Tab, ""));
+    press(&mut sim, Key::Enter, "");
+    assert_eq!(MARK.get(), (Some(5), 5 + 5));
+}
+
+#[test]
+fn enter_and_space_flip_the_marked_switch_of_a_row_that_tab_brought_into_sight() {
+    let mut sim = settings(&[clock::new]);
+    let lines = general_lines();
+    // From nowhere Shift+Tab goes to the last control, the switch of Start with Windows at
+    // the page's end, and the page goes there with it. One back is Reduce motion.
+    press(&mut sim, Key::Tab, "s");
+    press(&mut sim, Key::Tab, "s");
+    let end = tops(&lines).1 - (SIZE.h - THEME.pad_panel - TOP);
+    let y = row_y(&lines, |row| *row == Setting::ReduceMotion) - end;
+    assert!(!shows_on(&mut sim, y));
+    press(&mut sim, Key::Enter, "");
+    assert_eq!(get(&mut sim, "appearance.reduce_motion"), true);
+    assert!(shows_on(&mut sim, y), "and the switch is in sight: it shows on");
+    press(&mut sim, Key::Space, "");
+    assert_eq!(get(&mut sim, "appearance.reduce_motion"), false);
+    assert!(!shows_on(&mut sim, y));
+    // one on is the last switch again, which asks the platform
+    sim.commands();
+    press(&mut sim, Key::Tab, "");
+    press(&mut sim, Key::Enter, "");
+    assert_eq!(sim.commands(), [Command::SetAutostart(true)]);
+}
+
+#[test]
+fn the_arrows_move_the_marked_opacity_slider_step_by_step_and_home_and_end_to_its_ends() {
+    let mut sim = settings(&[clock::new]);
+    // the chevron, four tabs, three choices of When idle, five of Size: the slider is the fourteenth
+    (0..14).for_each(|_| press(&mut sim, Key::Tab, ""));
+    sim.commands();
+    for key in [Key::Left, Key::Left, Key::Right, Key::Home, Key::End] {
+        press(&mut sim, key, "");
+    }
+    let said = [95, 90, 95, 40, 100].map(|percent| Command::SetOpacity(percent as f32 / 100.0));
+    assert_eq!(sim.commands(), said, "a step of the setting for each arrow, then both ends");
+    assert_eq!(sim.app().config(), &Config::default(), "back at 100%, and nothing else was touched");
+    // Enter and Space are nothing to a slider, and the keys of the mark are not typed into the page
+    press(&mut sim, Key::Enter, "");
+    press(&mut sim, Key::Space, "");
+    assert!(sim.commands().is_empty() && view(&mut sim).as_deref() == Some("settings"));
+}
+
+#[test]
+fn a_row_of_shortcuts_waits_at_enter_and_then_every_key_is_its_to_read() {
+    let _marks = marks();
+    let mut sim = shortcuts_bound(&[("home", "Ctrl+Alt+H")]);
+    let home = ("home".to_string(), "Ctrl+Alt+H".to_string());
+    // the chevron, the four tabs, then the rows: the first is the action that opens and closes the island
+    (0..6).for_each(|_| press(&mut sim, Key::Tab, ""));
+    assert_eq!(MARK.get(), (Some(5), 5 + 3));
+    press(&mut sim, Key::Enter, "");
+    assert_eq!(registered(&mut sim), [vec![]], "Enter on the row is a click on it: it waits, and no hotkey is registered meanwhile");
+    // While it waits the keys of the mark are keys like any other: read by the row, refused
+    // as shortcuts, and they neither move the mark nor press what it is on.
+    for (key, held) in [(Key::Tab, ""), (Key::Enter, ""), (Key::Space, ""), (Key::Right, ""), (Key::Home, ""), (Key::Tab, "s")] {
+        press(&mut sim, key, held);
+        assert_eq!((MARK.get().0, bound(&mut sim)), (Some(5), vec![home.clone()]), "{key:?} with {held:?}");
+    }
+    assert!(sim.commands().is_empty(), "the row still waits");
+    press(&mut sim, Key::Tab, "ca");
+    assert_eq!(bound(&mut sim), [home, ("toggle".to_string(), "Ctrl+Alt+Tab".to_string())], "with Ctrl and Alt it is a combination like any other");
+    let both = vec![spec("home", "Ctrl+Alt+H"), spec("toggle", "Ctrl+Alt+Tab")];
+    assert_eq!(registered(&mut sim), [both.clone()]);
+
+    // the wait is over and the mark is where it was: Tab goes on from there
+    assert_eq!(mark_after(&mut sim, Key::Tab, ""), Some(6));
+    // Escape ends a wait that Enter began and leaves Settings open; the next one closes it
+    press(&mut sim, Key::Enter, "");
+    assert_eq!(registered(&mut sim), [vec![]]);
+    press(&mut sim, Key::Escape, "");
+    assert_eq!((view(&mut sim).as_deref(), registered(&mut sim)), (Some("settings"), vec![both]));
+    assert_eq!(MARK.get().0, Some(6));
+    press(&mut sim, Key::Escape, "");
+    assert_eq!(view(&mut sim), None);
+    assert!(!logged().iter().any(|line| line.contains("key")), "no key reached a module");
 }

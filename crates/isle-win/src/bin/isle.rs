@@ -1,8 +1,8 @@
 //! `isle`: the command-line tool. Talks to the running island and runs provider probes.
 //! The commands for Live Activities are in `isle_win::cli`, with exit codes of their own.
 //!
-//! Exit codes: 0 done, 1 the island said no (or the connection broke, or no answer came), 2 bad usage,
-//! 3 Isle is not running.
+//! Exit codes: 0 done, 1 the island said no (or the connection broke, or no answer came, or nobody
+//! answered the question of `isle ask`), 2 bad usage, 3 Isle is not running.
 
 #[cfg(windows)]
 mod cli {
@@ -24,6 +24,7 @@ usage: isle <command>
   activity list                     print the running activities
   activity clear                    remove all activities
   notify <title> [body]             show a short message (--icon, --color, --seconds)
+  ask <title> [body]                ask a question, print the button clicked (--button one to three times, --timeout ...)
   run -- <command> [args...]        run a command and show it until it ends (--title, --icon, --id)
   pipe                              pass input on to output and show the progress in it (--title, --icon, --id)
   timer <duration> [label...]       start a timer: 90, 5m, 1h30m
@@ -49,7 +50,7 @@ For testing (debug works only on test islands, those started with ISLE_PROFILE s
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         match words[..] {
             ["probe", ..] => isle_win::probe::run(&args[1..]),
-            ["activity" | "notify" | "run" | "pipe" | "timer", ..] => isle_win::cli::run(args),
+            ["activity" | "notify" | "ask" | "run" | "pipe" | "timer", ..] => isle_win::cli::run(args),
             ["ping"] => done(send("shell", "ping", Value::Null)),
             ["toggle"] => done(send("shell", "toggle", Value::Null)),
             ["quit"] => done(send("shell", "quit", Value::Null)),

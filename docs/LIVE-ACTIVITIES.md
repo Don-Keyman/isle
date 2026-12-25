@@ -13,8 +13,8 @@ or `--name=value`. Write `--` before text that starts with `--` but is not an op
 
 Ctrl+C goes to the command that `isle run` started, and how the activity ends depends on that command's
 exit code: one that Ctrl+C stopped is shown as cancelled, one that caught it and finished as done or
-failed. `isle pipe` ends its activity as cancelled after Ctrl+C. Closing the console window ends either
-as cancelled.
+failed. `isle pipe` ends its activity as cancelled after Ctrl+C, and `isle ask` its question. Closing the
+console window ends any of the three as cancelled.
 If the `isle` process is killed outright, its activity stays until you dismiss it on the island or
 run `isle activity clear`.
 
@@ -33,6 +33,9 @@ Two commands work without Isle and have codes of their own:
   returns 2 if you typed it wrong or gave it a PowerShell script.
 - `isle pipe` returns 0, also without Isle and when the program that reads its output leaves. It returns 1
   only if passing the text on failed.
+
+`isle ask` keeps to the table and gives code 1 a second meaning: nobody answered the question. Then it prints
+nothing at all, where a refusal prints its reason. [Ask a question](#ask-a-question) lists its codes.
 
 `isle run` and `isle pipe` say nothing if Isle refuses their activity. That looks the same as Isle not
 running. It happens when the Live activities module is off, the title is empty, the id is longer than 64
@@ -176,6 +179,108 @@ In Claude Code that goes into `settings.json` (the command was tested, this file
 }
 ```
 
+### Ask a question
+
+```
+isle ask "Agent" "Delete 14 files in the build folder?" --button Allow --button Deny --timeout 5m
+```
+
+Shows the question with one button for each `--button` and waits until you click one. Then it prints the label
+of that button and returns 0. The second text is optional.
+
+Give one to three buttons. There are none by default: the label is what your script gets back, so the script
+names them. A label has 1 to 20 characters. Three buttons have room for about ten characters each. A longer label
+is cut with an ellipsis on the island and still printed whole.
+
+The island opens its list of activities by itself so that you see the question, with its buttons under it. If
+Home, Settings or any other view is open, that stays, and nothing opens while a fullscreen app or the lock screen
+hides the island. The list closes again when the pointer has left it, or after 8 seconds if the pointer never
+came. From then on the question waits like any activity: in the pill, unless something with a higher priority is
+there, and a click on it opens the list again. The pill and banners have nothing to click.
+
+A click on a button counts from half a second after the buttons appeared, so that a click that was on its way to
+something else is no answer. The list that opens by itself does not take the keyboard. In a list that you opened
+yourself, Tab goes to the buttons, and Enter or Space presses the one that is marked.
+
+A script acts on the answer. In PowerShell:
+
+```powershell
+$answer = isle ask "Deploy" "Version 2.4 is built. Publish it?" --button Publish --button "Not now" --timeout 10m
+if ($answer -eq "Publish") {
+    # ... publish here ...
+    isle notify "Deploy" "Version 2.4 is published" --color mint
+}
+```
+
+And in bash:
+
+```bash
+answer=$(isle ask "Deploy" "Version 2.4 is built. Publish it?" --button Publish --button "Not now" --timeout 10m)
+if [ "$answer" = "Publish" ]; then
+    # ... publish here ...
+    isle notify "Deploy" "Version 2.4 is published" --color mint
+fi
+```
+
+The label is printed in UTF-8. Windows PowerShell 5.1 reads the output of a program in the console's code page,
+so there a label with a character outside ASCII, such as `ö`, arrives changed and no longer equals the text in
+your script. Keep the labels that a script compares to ASCII, or set
+`[Console]::OutputEncoding = [Text.Encoding]::UTF8` before you ask.
+
+When nobody answers, nothing is printed, so `$answer` is empty, and the exit code is not 0:
+
+| Code | Printed | Meaning |
+|---|---|---|
+| 0 | The label, on standard output | A button was clicked. |
+| 1 | Nothing | Nobody answered: the question was dismissed with the cross, cleared or ended, its time ran out, or you pressed Ctrl+C. |
+| 1 | The reason, on the error output | Isle refused the question, or stopped answering. |
+| 2 | The mistake, on the error output | The command was not typed right. Nothing was sent. |
+| 3 | `isle: Isle is not running`, on the error output | Isle is not running. |
+
+`--timeout` is a duration as [`isle timer`](#start-a-timer) takes it, up to 24 hours. When it has passed, the
+question is taken down: it ends as cancelled with the message `No answer`. Without `--timeout` the command waits
+for as long as the question is there. Ctrl+C and closing the console window take the question down as well. A
+click that comes just before any of these still counts: its label is printed and the code is 0.
+
+`isle ask` asks the island for the answer four times a second, so the label is printed within a moment of the
+click. If Isle quits while the question is up, the command ends with code 3, or with code 1 and the reason when
+Isle went in the middle of an exchange. The question is not saved, and it is not asked again when Isle starts
+anew. If the `isle` process is killed outright, the question stays on the island, and a click on it then reaches
+nobody.
+
+Options: `--button`, `--timeout`, `--icon`, `--color`, `--priority`, and `--id` (by default `ask-` and the
+process id). Two questions that are up at the same time need two ids. Asking under an id that is on the island
+already changes that question, and only one of the two commands gets the answer.
+
+A script that talks to the pipe itself does what `isle ask` does. It starts an activity with `buttons` and then
+asks for the `answer` until there is one:
+
+```
+{"target":"activities","cmd":"start","args":{"id":"deploy","title":"Deploy","subtitle":"Publish version 2.4?","buttons":["Publish","Not now"]}}
+{"ok":true,"data":null}
+{"target":"activities","cmd":"answer","args":{"id":"deploy"}}
+{"ok":true,"data":{"answer":null}}
+{"target":"activities","cmd":"answer","args":{"id":"deploy"}}
+{"ok":true,"data":{"answer":"Publish"}}
+{"target":"activities","cmd":"answer","args":{"id":"deploy"}}
+{"ok":false,"error":"no such activity: deploy","data":null}
+```
+
+- Every request is answered at once. None waits for the click: ask again, a few times a second.
+- `"answer":null` says that the activity is still running and nobody has clicked. An activity without buttons
+  answers the same.
+- A click takes the activity off the island at once, with no banner. Its label is kept and given out once, to the
+  next `answer` for that id.
+- `no such activity: <id>` says that no answer will come. The label was collected already, or the activity was
+  dismissed with the cross, ended or cleared, or it never started.
+- Up to 64 answers are kept. When another comes, the one that has waited longest is dropped. Starting the id again
+  drops the answer kept under it, and so does `clear`. Answers are not saved: they are gone when Isle quits or the
+  Live activities module is switched off.
+- `update` puts buttons on a running activity, changes them, or takes them away with an empty list. The list of
+  activities opens by itself when an activity that had no buttons gets some, and not when its buttons change.
+
+[Talking to the pipe](#talking-to-the-pipe) has the arguments and the errors.
+
 ### Start a timer
 
 ```
@@ -219,6 +324,11 @@ running if there is no percentage. The edge of the pill is lit as far as the pro
 `--indeterminate` a lit piece travels round the edge, and with neither the edge stays dark. A click
 opens a list of all activities with their subtitles, running times and, where you gave `--eta`, the time
 left.
+
+**A question** has its buttons in that list, in a row under its other lines, and the list opens by itself when
+the question arrives. In the pill and in a banner it looks like any activity. A click on a button takes it off
+the island at once, and no banner follows. The cross dismisses it like any activity, and then nobody gets an
+answer.
 
 **When it ends**, a banner shows for 4 seconds with the title and your message under it:
 
@@ -264,9 +374,10 @@ Target `activities`:
 
 | cmd | args | answer |
 |---|---|---|
-| `start` | `id` (string, 1 to 64 characters), `title` (string, not empty); optional `subtitle` (string), `progress` (number 0 to 1), `indeterminate` (bool), `icon` (string), `color` (string), `eta` (number, seconds left), `priority` (integer 0 to 255, default 50) | ok, or error `too many activities` if 64 are running. An existing id is updated instead. |
-| `update` | `id`, plus any of the optional fields of `start` and `title` | ok, or error `no such activity: <id>`. Setting `progress` ends `indeterminate`, and the other way round. |
+| `start` | `id` (string, 1 to 64 characters), `title` (string, not empty); optional `subtitle` (string), `progress` (number 0 to 1), `indeterminate` (bool), `icon` (string), `color` (string), `eta` (number, seconds left), `priority` (integer 0 to 255, default 50), `buttons` (list of one to three strings of 1 to 20 characters) | ok, or error `too many activities` if 64 are running. An existing id is updated instead. |
+| `update` | `id`, plus any of the optional fields of `start` and `title` | ok, or error `no such activity: <id>`. Setting `progress` ends `indeterminate`, and the other way round. An empty list of `buttons` takes the buttons away. |
 | `end` | `id`; optional `result` (`"ok"`, `"fail"` or `"cancel"`, default `"ok"`), `message` (string) | ok, or error `no such activity: <id>` |
+| `answer` | `id` | ok, data `{ "answer" }`: the label of the button that was clicked, given out once, or `null` while the activity runs and nobody has clicked. Error `no such activity: <id>` if nothing runs under that id and no answer is kept for it. |
 | `notify` | `title`; optional `body`, `icon`, `color`, `seconds` (number, default 4, more than 60 counts as 60) | ok |
 | `list` | none | ok, data `{ "activities": [ { "id", "title", "subtitle", "progress", "indeterminate", "elapsed" } ] }` |
 | `clear` | none | ok |
@@ -288,23 +399,29 @@ What is wrong with a request is said in the answer:
 | `start {"id":"build","title":"Building","eta":-1}` | `bad eta: -1` |
 | `start {"id":"build","title":"Building","indeterminate":"yes"}` | `bad indeterminate: yes` |
 | `start {"id":"build","title":"Building","priority":256}` | `bad priority: not a whole number from 0 to 255` |
+| `start {"id":"build","title":"Building","buttons":[]}` | `bad buttons: not a list of one to three short texts` |
+| `start {"id":"build","title":"Building","buttons":["1","2","3","4"]}` | `bad buttons: not a list of one to three short texts` |
+| `start {"id":"build","title":"Building","buttons":["Allow in every folder"]}` | `bad buttons: not a list of one to three short texts` |
 | `update {"id":"bild","progress":0.5}` | `no such activity: bild` |
 | `end {"id":"bild"}` | `no such activity: bild` |
+| `answer {"id":"bild"}` | `no such activity: bild` |
 | `notify {"title":"Hello","body":7}` | `bad body: not text` |
 | `notify {"title":"Hello","seconds":-1}` | `bad seconds: -1` |
 
 `end` can also answer `bad result: <value>` and `bad message: not text`. A value or id that is repeated in
 an answer is cut at 64 characters. An id or title of nothing but spaces counts as missing. A `progress` of up
-to 1.001 is taken as 1, for scripts that add up parts.
+to 1.001 is taken as 1, for scripts that add up parts. The error for `buttons` is the same whatever is wrong with
+them and repeats no label. A label is counted, shown and given back without the spaces around it.
 
 A request that is refused changes nothing. An argument that is `null` counts as not given, and arguments
 with other names are ignored. If a request has both `progress` and `"indeterminate": true`, the progress
 counts.
 
-Once an activity has ended or was dismissed, `update` and `end` answer `no such activity: <id>`. The id can
-be started again at once. In the answer to `list`, `elapsed` is in whole seconds, `subtitle` and `progress`
-are `null` where there is none, and the highest priority comes first. Endings and messages are not listed,
-but `clear` puts them away too.
+Once an activity has ended or was dismissed, `update`, `end` and `answer` answer `no such activity: <id>`. The
+id can be started again at once. In the answer to `list`, `elapsed` is in whole seconds, `subtitle` and `progress`
+are `null` where there is none, and the highest priority comes first. Buttons are not in it. Endings and
+messages are not listed, but `clear` puts them away too, and with them the answers that are kept.
+[Ask a question](#ask-a-question) says how `buttons` and `answer` work together.
 
 Colors are `#RRGGBB` or a palette
 name (`amber`, `mint`, `sky`, `coral`, `violet`).

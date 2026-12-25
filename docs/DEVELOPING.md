@@ -64,6 +64,10 @@ Its content is made up. Run it on Windows before you call a drawing finished: on
 `isle probe <provider> <seconds>` prints what a provider reports on the PC you test on. It is no island: a command
 you give it is carried out for real.
 
+The clips in the README are scenes too, in `crates/isle-core/src/sim/clips.rs`. `tools/clips.sh` makes them again, in
+Git Bash and with `ffmpeg` on the `PATH`: `isle-sim film <clip> <out dir>` writes the frames of one, 30 to the second,
+and ffmpeg turns those into `docs/img/<clip>.gif`.
+
 ## An island for testing
 
 An island with a profile runs beside the one you use and leaves the PC alone, with one exception: it does keep
@@ -116,3 +120,15 @@ into `out/<name>.tar` (or into the folder `ISLE_PACK_OUT` names). On the PC make
 `tools/remote/` in its `tools`, the toolchain and the shim in its `.toolchain` (`rustup`, `cargo`, `shim`), and the
 tar in its `in`. Then `tools\w.cmd <name> build -p isle-win` unpacks it to `w\<name>\src` and runs cargo there. This
 needs Python. `ISLE_ROOT` overrides the folder, which is otherwise the one above `tools`.
+
+## Releases
+
+A release is made on GitHub, never on a PC: programs built on a PC carry the names of its folders.
+
+1. Set the version in `Cargo.toml` (`[workspace.package]`), build once so that `Cargo.lock` follows, and give the
+   version its part in `CHANGELOG.md`.
+2. When that is on `main`, tag it: `git tag v<version>`, then `git push origin v<version>`.
+
+`.github/workflows/release.yml` then tests and builds, checks that the tag is the version the programs carry, packs
+them with `tools/pack-release.ps1` and publishes the zip with its checksum. The text of the release is that version's
+part of `CHANGELOG.md`.

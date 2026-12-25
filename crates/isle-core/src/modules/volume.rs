@@ -135,7 +135,9 @@ fn icon_button(ui: &mut Ui, id: impl Hash, at: Rect, side: f32, icon: Icon, colo
 pub(super) fn slider(ui: &mut Ui, id: impl Hash, track: Rect, level: &mut f32, faint: bool) -> bool {
     let rect = Rect { x: track.x - 8.0, w: track.w + 16.0, ..track };
     let mut moved = false;
-    ui.layer(rect, if faint { FAINT } else { 1.0 }, 1.0, |ui| moved = ui.slider(id, rect, level));
+    // (the layer cuts what it draws to its box: 4 px more all round, which is as far as the
+    // keyboard's mark reaches round a knob at the end of its track)
+    ui.layer(rect.inset(-4.0), if faint { FAINT } else { 1.0 }, 1.0, |ui| moved = ui.slider(id, rect, level));
     moved
 }
 

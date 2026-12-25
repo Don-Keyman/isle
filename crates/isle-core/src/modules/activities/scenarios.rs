@@ -17,6 +17,7 @@ pub fn all() -> Vec<(&'static str, Scenario)> {
         ("hostile", hostile),
         ("view", view),
         ("view-many", view_many),
+        ("questions", questions),
         ("scale", scale),
         ("reduce-motion", reduce_motion),
     ]
@@ -245,6 +246,70 @@ fn view_many(sim: &mut Sim) {
     sim.wheel(x + w / 2.0, y + 200.0, -40.0);
     sim.run(0.8);
     sim.snap("the end of the list");
+}
+
+/// `isle ask`: an activity with buttons, such as a coding agent that wants a yes or a no.
+fn questions(sim: &mut Sim) {
+    sim.columns = 4;
+    let agent = json!({ "id": "ask-4242", "title": "Agent", "subtitle": "Delete 14 files in the build folder?", "color": "amber", "buttons": ["Allow", "Deny"] });
+    post(sim, "start", agent.clone());
+    sim.sequence("a question opens the view by itself", 0.3, 3);
+    // the first of its two buttons
+    let (x, y, _) = glass(sim);
+    let (bx, by) = (x + 120.0, y + 110.0);
+    sim.move_to(bx, by);
+    sim.run(0.4);
+    sim.snap("pointer over a button");
+    sim.press(bx, by);
+    sim.run(0.3);
+    sim.snap("pressed");
+    sim.release(bx, by);
+    sim.sequence("clicked: it goes, and no banner says so", 0.3, 3);
+    sim.leave();
+    let cases = [
+        ("one button", json!(["Done"])),
+        ("three", json!(["Save", "Don't save", "Cancel"])),
+        ("the longest labels there are: one", json!(["Allow in this folder"])),
+        ("two of them", json!(["Allow in this folder", "Deny and stop asking"])),
+        ("three: they are cut", json!(["Allow in this folder", "Always allow it here", "Deny and stop asking"])),
+        ("labels nobody chose to be nice", json!(["東京事変 群青日和", "🎧 Now playing 🎶🔥", "مرحبا بالعالم"])),
+    ];
+    for (label, buttons) in cases {
+        post(sim, "clear", Value::Null);
+        sim.run(0.6);
+        let mut question = agent.clone();
+        question["buttons"] = buttons;
+        post(sim, "start", question);
+        sim.run(0.8);
+        sim.snap(label);
+    }
+    post(sim, "clear", Value::Null);
+    sim.run(0.6);
+    // beside what runs: the newer is on top
+    let backup = json!({ "id": "backup", "title": "Backing up photos", "subtitle": "D:\\Photos\\2026\\December", "progress": 0.42, "eta": 95, "icon": "folder", "color": "mint" });
+    post(sim, "start", backup);
+    sim.run(1.0);
+    post(sim, "start", agent.clone());
+    sim.run(0.8);
+    sim.snap("a question beside a running activity");
+    post(sim, "update", json!({ "id": "ask-4242", "priority": 10 }));
+    sim.run(0.8);
+    sim.snap("and under it, with a lower priority");
+    post(sim, "update", json!({ "id": "ask-4242", "progress": 0.5, "eta": 30 }));
+    sim.run(0.8);
+    sim.snap("a question that also shows progress");
+    post(sim, "update", json!({ "id": "ask-4242", "buttons": [] }));
+    sim.run(0.8);
+    sim.snap("an update takes the buttons away");
+    post(sim, "clear", Value::Null);
+    sim.run(0.6);
+    // nobody comes: the view closes, the question waits in the pill
+    post(sim, "start", agent);
+    sim.run(7.9);
+    sim.sequence("8 s and the pointer never came: the view closes, the question waits in the pill", 0.9, 3);
+    sim.click_pill();
+    sim.run(0.8);
+    sim.snap("a click on the pill opens it again");
 }
 
 /// The same things on a 4K monitor at 150%: nothing is laid out in pixels of the screen.

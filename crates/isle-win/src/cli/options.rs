@@ -52,6 +52,11 @@ impl<'a> Options<'a> {
             None => format!("missing argument: {}", names[self.words.len()]),
         })
     }
+
+    /// Every value the option `name` was given, in that order: for one that may be given more than once.
+    pub fn values(&self, name: &str) -> Vec<&'a str> {
+        self.given.iter().filter(|(given, _)| *given == name).map(|(_, value)| *value).collect()
+    }
 }
 
 /// The options as they go over the pipe.
@@ -186,6 +191,14 @@ mod tests {
         assert_eq!(options.exactly(["id", "title"]), Ok(["a", "b"]));
         assert_eq!(options.exactly(["id"]), Err("unexpected argument: b".into()));
         assert_eq!(options.exactly(["id", "title", "body"]), Err("missing argument: body".into()));
+    }
+
+    #[test]
+    fn an_option_given_more_than_once_keeps_every_value() {
+        let args = strings(&["--title", "a", "word", "--title=b", "--ok", "--title", ""]);
+        let options = Options::parse(&args, &KNOWN).unwrap();
+        assert_eq!(options.values("title"), ["a", "b", ""]);
+        assert_eq!((options.values("ok"), options.values("message")), (vec![""], vec![]));
     }
 
     #[test]

@@ -499,20 +499,17 @@ impl Media {
             }
         }
 
-        // Previous, play or pause, next.
+        // Previous, play or pause, next: drawn in that order, which is the way Tab goes.
         let middle = body.split_bottom(BUTTON).1.center();
         let button = |dx: f32| Rect::from_center(vec2(middle.x + dx, middle.y), size(BUTTON, BUTTON));
-        let sides = [
-            (-BUTTON_STEP, Icon::SkipBack, MediaAction::Previous, session.can.previous),
-            (BUTTON_STEP, Icon::SkipForward, MediaAction::Next, session.can.next),
-        ];
-        for (dx, icon, action, can) in sides {
+        let side = |ui: &mut Ui, dx: f32, icon: Icon, action: MediaAction, can: bool| {
             if !can {
                 ui.icon(button(dx).inset(BUTTON / 4.0), icon, OFF);
-            } else if ui.icon_button(icon.name(), button(dx), icon) {
-                act = Some(Act::Send(action));
+                return None;
             }
-        }
+            ui.icon_button(icon.name(), button(dx), icon).then_some(Act::Send(action))
+        };
+        act = side(ui, -BUTTON_STEP, Icon::SkipBack, MediaAction::Previous, session.can.previous).or(act);
         // (the weight of the triangle lies left of the middle of its box: a pixel to the right centers it to the eye)
         let (icon, nudge) = if source.playing { (Icon::Pause, 0.0) } else { (Icon::Play, 1.0) };
         let glyph = button(nudge).inset(BUTTON / 4.0);
@@ -524,6 +521,7 @@ impl Media {
             }
             ui.icon(glyph, icon, THEME.ink);
         }
+        act = side(ui, BUTTON_STEP, Icon::SkipForward, MediaAction::Next, session.can.next).or(act);
 
         match act {
             Some(Act::Send(action)) => ui.send(Command::Media { session: session.id.clone(), action }),
@@ -1277,6 +1275,23 @@ mod tests {
         sim.run(0.1);
         assert_eq!(sim.commands(), Vec::<Command>::new(), "controls the session does not offer are dead");
         assert_eq!(sim.state()["view"], "media", "and the clicks stayed in the player");
+    }
+
+    #[test]
+    fn tab_goes_from_previous_to_play_to_next_as_they_are_read() {
+        let mut sim = sim();
+        tell(&mut sim, vec![track()]);
+        open(&mut sim);
+        assert_eq!(sim.state()["focus"], "held", "opened by a click, the view has the keyboard");
+        // Enter after every Tab, once round the player and on: what that sends has the three in the order they are read
+        for _ in 0..6 {
+            sim.key(Key::Tab);
+            sim.key(Key::Enter);
+            sim.run(0.1);
+        }
+        let pressed: Vec<_> = sent(&mut sim).into_iter().map(|(_, action)| action).filter(|action| !matches!(action, MediaAction::SeekTo(_))).collect();
+        let read = [MediaAction::Previous, MediaAction::PlayPause, MediaAction::Next];
+        assert!(pressed.windows(3).any(|three| three == read), "{pressed:?}");
     }
 
     #[test]

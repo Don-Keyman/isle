@@ -1,12 +1,14 @@
-//! Live Activities from the command line: `isle activity`, `notify`, `run`, `pipe` and `timer`.
+//! Live Activities from the command line: `isle activity`, `notify`, `ask`, `run`, `pipe` and `timer`.
 //! What goes over the pipe is described in `docs/LIVE-ACTIVITIES.md`.
 //!
 //! Exit codes: 0 done, 1 Isle said no or did not answer, 2 bad usage, 3 Isle is not running. `run`
-//! returns the exit code of its command instead, or 127 if that could not be started.
+//! returns the exit code of its command instead, or 127 if that could not be started. `ask` returns
+//! 1 also when nobody answered its question, and then prints nothing.
 
 mod options;
 mod pipe;
 mod progress;
+mod question;
 mod report;
 mod run;
 
@@ -22,6 +24,7 @@ pub fn run(args: &[String]) -> i32 {
     let code = match command.as_str() {
         "activity" => activity(args),
         "notify" => notify(args),
+        "ask" => question::run(args),
         "run" => run::run(args),
         "pipe" => pipe::run(args),
         "timer" => timer(args),

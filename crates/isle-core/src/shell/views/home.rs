@@ -93,7 +93,10 @@ pub fn draw(ui: &mut Ui, host: &mut Host) {
         host.go(View::Settings);
     }
 
-    let (placed, grid) = pack(tiles(host));
+    let (mut placed, grid) = pack(tiles(host));
+    // Drawn as they are read, row by row: that is the way Tab then goes, also past a tile
+    // that moved up into a hole.
+    placed.sort_by(|(_, a), (_, b)| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
     // (the scroll area runs 10 px into the panel's padding, where its thumb then sits)
     let area = Rect { y: rest.y + GAP, h: rest.h - GAP, w: body.w + 10.0, ..rest };
     if placed.is_empty() {

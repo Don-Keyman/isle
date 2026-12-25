@@ -356,7 +356,7 @@ pub(super) fn as_the_view(view: View, ui: &mut Ui, host: &mut Host) {
 }
 
 /// Takes the script away again when the test is over, however it ends.
-struct Scripted;
+pub(crate) struct Scripted;
 
 impl Drop for Scripted {
     fn drop(&mut self) {
@@ -364,7 +364,7 @@ impl Drop for Scripted {
     }
 }
 
-fn view_script(script: impl FnMut(View, &mut Ui, &mut Host) + 'static) -> Scripted {
+pub(crate) fn view_script(script: impl FnMut(View, &mut Ui, &mut Host) + 'static) -> Scripted {
     VIEW_SCRIPT.set(Some(Box::new(script)));
     Scripted
 }
@@ -946,6 +946,19 @@ fn after_everything_settles_it_asks_for_nothing() {
         sim.advance(0.01);
         assert!(!sim.update().redraw && !sim.update().animating, "{:?}", sim.update());
     }
+}
+
+/// The frame a fade ends on is the one that stays, since nothing draws again until something
+/// changes: it has the content all the way in.
+#[test]
+fn the_frame_a_fade_ends_on_has_the_content_all_the_way_in() {
+    let mut sim = idle_sim();
+    sim.run(1.0);
+    assert!(!sim.update().redraw, "the clock has faded in and nothing moves");
+    // (the brightest of the colors: the glass is opaque wherever there is glass)
+    let brightest = |rgba: &[u8]| rgba.chunks_exact(4).flat_map(|pixel| &pixel[..3]).copied().max();
+    let stays = brightest(&sim.frame().unwrap().rgba);
+    assert_eq!(stays, brightest(sim.app().render().rgba), "drawn again, the same picture is brighter");
 }
 
 #[test]

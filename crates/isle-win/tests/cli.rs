@@ -202,7 +202,13 @@ fn the_list_is_printed_one_line_each() {
 #[test]
 fn a_refusal_is_printed_and_gives_exit_code_1() {
     let island = Island::new("refusal", |_| Response::err("no such activity: x"));
-    for args in [&["activity", "update", "x"][..], &["activity", "end", "x"], &["notify", "x"], &["timer", "5"]] {
+    for args in [
+        &["activity", "update", "x"][..],
+        &["activity", "end", "x"],
+        &["notify", "x"],
+        &["timer", "5"],
+        &["ask", "x", "--button", "Yes"],
+    ] {
         assert_eq!(finish(&mut island.isle(args)), said(1, "isle: no such activity: x\n"), "{args:?}");
     }
 }
@@ -210,7 +216,13 @@ fn a_refusal_is_printed_and_gives_exit_code_1() {
 #[test]
 fn without_an_island_commands_fail_but_work_goes_on() {
     let nobody = no_island("nobody");
-    for args in [&["activity", "start", "x", "X"][..], &["activity", "list"], &["notify", "x"], &["timer", "5"]] {
+    for args in [
+        &["activity", "start", "x", "X"][..],
+        &["activity", "list"],
+        &["notify", "x"],
+        &["timer", "5"],
+        &["ask", "x", "--button", "Yes"],
+    ] {
         assert_eq!(finish(&mut isle(&nobody, args)), said(3, "isle: Isle is not running\n"), "{args:?}");
     }
     for args in [&["ping"][..], &["toggle"], &["quit"], &["call", "shell", "ping"]] {
@@ -235,6 +247,17 @@ fn bad_usage_is_named_and_sends_nothing() {
         (&["activity", "end", "x", "--message"], "missing value for --message"),
         (&["notify"], "missing argument: title"),
         (&["notify", "a", "b", "c"], "unexpected argument: c"),
+        (&["ask", "--button", "Yes"], "missing argument: title"),
+        (&["ask", "Agent", "Go on?", "now", "--button", "Yes"], "unexpected argument: now"),
+        (&["ask", "Agent", "Go on?"], "missing option: --button"),
+        (&["ask", "Agent", "--button=1", "--button=2", "--button=3", "--button=4"], "more than three --button options"),
+        (&["ask", "Agent", "--button", " "], "bad value for --button:   (1 to 20 characters)"),
+        (
+            &["ask", "Agent", "--button", "Yes", "--button", "Allow in every folder"],
+            "bad value for --button: Allow in every folder (1 to 20 characters)",
+        ),
+        (&["ask", "Agent", "--button", "Yes", "--timeout", "soon"], "bad duration: soon (use 90, 5m or 1h30m)"),
+        (&["ask", "Agent", "--button", "Yes", "--subtitle", "Go on?"], "unknown option: --subtitle"),
         (&["run"], "missing argument: the command, after --"),
         (&["run", "--"], "missing argument: the command, after --"),
         (&["run", "cargo", "build"], "unexpected argument: cargo (the command goes after --)"),
@@ -284,6 +307,88 @@ fn output_that_nobody_reads_is_no_failure() {
         child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
         assert_eq!((child.wait().unwrap().code(), stderr.as_str()), (Some(0), ""), "{args:?}");
     }
+}
+
+/// What `isle ask` sends, again and again, to hear whether a button was clicked.
+fn look(id: &str) -> (String, Value) {
+    request("activities.answer", json!({ "id": id }))
+}
+
+#[test]
+fn ask_prints_the_label_of_the_button_that_was_clicked() {
+    /// The click comes after the second look.
+    fn clicked_later(request: &Request) -> Response {
+        static LOOKS: Mutex<u32> = Mutex::new(0);
+        if request.cmd != "answer" {
+            return Response::ok();
+        }
+        let mut looks = LOOKS.lock().unwrap();
+        *looks += 1;
+        Response::data(json!({ "answer": (*looks > 2).then_some("Deny") }))
+    }
+    let island = Island::new("ask", clicked_later);
+    let args = [
+        "ask", "Agent", "Delete the build folder?", "--button", "Allow", "--button=Deny", "--id", "q", "--icon", "terminal",
+        "--color=amber", "--priority", "90",
+    ];
+    let started = Instant::now();
+    assert_eq!(finish(&mut island.isle(&args)), (0, "Deny\n".into(), String::new()));
+    assert!(started.elapsed() >= Duration::from_millis(500), "the looks came without a pause");
+    let start = json!({
+        "id": "q", "title": "Agent", "subtitle": "Delete the build folder?", "buttons": ["Allow", "Deny"],
+        "icon": "terminal", "color": "amber", "priority": 90
+    });
+    assert_eq!(island.requests(), [request("activities.start", start), look("q"), look("q"), look("q")]);
+}
+
+#[test]
+fn ask_prints_nothing_when_the_question_goes_away() {
+    // Dismissed, cleared or ended by somebody: the island no longer knows it, and nothing is left to take down.
+    let island = Island::new("ask-gone", |request| match request.cmd.as_str() {
+        "answer" => Response::err("no such activity: ask-1"),
+        _ => Response::ok(),
+    });
+    assert_eq!(finish(&mut island.isle(&["ask", "Agent", "--button", "Allow"])), silent(1));
+    let requests = island.requests();
+    // Without `--id` each question has an id of its own.
+    let id = requests[0].1["id"].as_str().unwrap();
+    assert!(id.strip_prefix("ask-").is_some_and(|pid| pid.parse::<u32>().is_ok()), "{id}");
+    let start = json!({ "id": id, "title": "Agent", "buttons": ["Allow"] });
+    assert_eq!(requests, [request("activities.start", start), look(id)]);
+}
+
+#[test]
+fn ask_takes_the_question_down_when_its_time_is_up() {
+    let island = Island::new("ask-timeout", ok);
+    let args = ["ask", "Agent", "--button", "Allow", "--id", "q", "--timeout", "1"];
+    let started = Instant::now();
+    assert_eq!(finish(&mut island.isle(&args)), silent(1));
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    let requests = island.requests();
+    let (end, looks) = requests[1..].split_last().unwrap();
+    assert_eq!(end, &request("activities.end", json!({ "id": "q", "result": "cancel", "message": "No answer" })));
+    assert!((1..=4).contains(&looks.len()) && looks.iter().all(|asked| asked == &look("q")), "{requests:?}");
+}
+
+#[test]
+fn ask_still_hears_a_click_that_comes_as_its_time_runs_out() {
+    /// The question went with the click, so it cannot be taken down any more, and the answer waits.
+    fn clicked_at_the_end(request: &Request) -> Response {
+        static REFUSED: Mutex<bool> = Mutex::new(false);
+        let mut refused = REFUSED.lock().unwrap();
+        match request.cmd.as_str() {
+            "end" => {
+                *refused = true;
+                Response::err("no such activity: q")
+            }
+            "answer" => Response::data(json!({ "answer": refused.then_some("Allow") })),
+            _ => Response::ok(),
+        }
+    }
+    let island = Island::new("ask-late", clicked_at_the_end);
+    let args = ["ask", "Agent", "--button", "Allow", "--id", "q", "--timeout", "1"];
+    assert_eq!(finish(&mut island.isle(&args)), (0, "Allow\n".into(), String::new()));
+    assert_eq!(island.requests().last(), Some(&look("q")));
 }
 
 /// The start and end that `isle run` sent, after checking the parts that are always the same.
@@ -577,6 +682,24 @@ fn ctrl_c_lets_pipe_finish_and_ends_it_as_cancelled() {
     }
 }
 
+#[test]
+fn ctrl_c_takes_the_question_down() {
+    // Whoever runs the tests may ignore Ctrl+C, which cmd and isle would inherit.
+    unsafe { SetConsoleCtrlHandler(None, false) }.unwrap();
+    let island = Island::new("ask-ctrl-c", ok);
+    let this = std::env::current_exe().unwrap();
+    let isle = env!("CARGO_BIN_EXE_isle");
+    // The pipe only puts the two into one console. (The timeout is for a keypress that never arrives.)
+    let ask = format!(r#""{isle}" ask Agent --button Allow --id q --timeout 30"#);
+    let line = format!(r#"" "{}" --ignored --exact --nocapture press_ctrl_c | {ask}""#, this.display());
+    let mut command = program("cmd", &island.pipe);
+    command.args(["/d", "/s", "/c"]).raw_arg(&line).env("ISLE_TEST_CTRL_C", "die");
+    let (_, stdout, _) = finish(&mut command);
+    assert_eq!(stdout, "");
+    let end = json!({ "id": "q", "result": "cancel" });
+    assert_eq!(island.requests().last(), Some(&request("activities.end", end)));
+}
+
 /// A console without a window, made for one command line and closed on demand. Closing it
 /// tells the programs in it what closing a console window would tell them.
 struct Console(HPCON, #[allow(dead_code)] std::io::PipeWriter); // its keyboard has to stay plugged in
@@ -655,7 +778,7 @@ const WAIT_A_WHILE: &str = "ping -n 20 127.0.0.1";
 fn closing_the_console_cancels_the_activity() {
     let run = format!("run -- {WAIT_A_WHILE}");
     let feed = format!("{WAIT_A_WHILE} |");
-    for (tag, before, args) in [("run", "", run.as_str()), ("pipe", &feed, "pipe")] {
+    for (tag, before, args) in [("run", "", run.as_str()), ("pipe", &feed, "pipe"), ("ask", "", "ask Agent --button Allow")] {
         let island = Island::new(&format!("close-{tag}"), ok);
         let took = close_console_on(&island, before, args);
         assert!(took < Duration::from_secs(1), "{tag} took {took:?}");
@@ -872,6 +995,15 @@ fn documented(island: &Island, shell: &str, example: &str, prepare: impl FnOnce(
 
 #[test]
 fn the_documented_examples_work() {
+    /// An island on which somebody clicks the first button of whatever is asked, at once.
+    fn first_button_clicked(request: &Request) -> Response {
+        static CLICKED: Mutex<Value> = Mutex::new(Value::Null);
+        let mut clicked = CLICKED.lock().unwrap();
+        if request.cmd == "start" {
+            *clicked = request.args["buttons"][0].clone();
+        }
+        Response::data(json!({ "answer": *clicked }))
+    }
     let island = Island::new("examples", ok);
     let commands = |island: &Island| island.requests().into_iter().map(|(what, _)| what).collect::<Vec<_>>();
 
@@ -950,6 +1082,19 @@ fn the_documented_examples_work() {
     assert_eq!((code, output.as_str()), (0, ""));
     let progress: Vec<_> = island.requests().iter().map(|(_, args)| args["progress"].clone()).collect();
     assert_eq!(progress, [json!(null), json!(0.25), json!(0.5), json!(0.75), json!(1.0), json!(null)]);
+
+    let island = Island::new("examples-ask", first_button_clicked);
+    let example = r#"isle ask "Agent" "Delete 14 files in the build folder?" --button Allow --button Deny --timeout 5m"#;
+    for shell in ["cmd", "powershell"] {
+        assert_eq!(documented(&island, shell, example, |_| ()), (0, "Allow\n".into()), "{shell}");
+    }
+    // The script that acts on the answer: "Publish" was clicked, so it goes on and says so.
+    let script = page.split("```powershell\n").nth(2).unwrap().split("```").next().unwrap();
+    assert_eq!(documented(&island, "powershell", script, |_| ()), (0, String::new()));
+    let requests = island.requests();
+    assert_eq!(requests[0].1["buttons"], json!(["Publish", "Not now"]));
+    let note = json!({ "title": "Deploy", "body": "Version 2.4 is published", "color": "mint" });
+    assert_eq!(requests.last(), Some(&request("activities.notify", note)));
 }
 
 /// A real island without a window, with a profile of its own. Ended whatever the test comes to.

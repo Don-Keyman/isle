@@ -173,9 +173,9 @@ impl Shelf {
         ui.scroll("files", Rect { w: grid.w + 10.0, ..grid }, grid_height(self.paths.len().div_ceil(COLUMNS) as f32), |ui| {
             let (left, top) = (ui.rect().x, ui.rect().y);
             let pitch = TILE.h + GAP;
-            // only the rows in sight: a shelf can hold thousands
-            let first = ((grid.y - top) / pitch).max(0.0) as usize * COLUMNS;
-            let last = ((grid.bottom() - top) / pitch).ceil().max(0.0) as usize * COLUMNS;
+            // only the rows in sight, and one more either way for Tab to go on to: a shelf can hold thousands
+            let first = (((grid.y - top) / pitch).max(0.0) as usize).saturating_sub(1) * COLUMNS;
+            let last = (((grid.bottom() - top) / pitch).ceil().max(0.0) as usize + 1) * COLUMNS;
             for (i, path) in self.paths.iter().enumerate().take(last).skip(first) {
                 let x = left + (i % COLUMNS) as f32 * (TILE.w + GAP);
                 let tile = rect(x, top + (i / COLUMNS) as f32 * pitch, TILE.w, TILE.h);
@@ -579,6 +579,7 @@ mod tests {
     use super::*;
     use crate::app::Env;
     use crate::modules::state::LARGEST;
+    use crate::sys::Key;
     use serde_json::{json, Value};
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
     use std::time::{Duration, Instant};
@@ -950,6 +951,29 @@ mod tests {
         let bottom = sim.state()["glass"]["h"].as_f64().unwrap() as f32 - THEME.pad_panel - FOOTER - GAP;
         click_at(&mut sim, 76.0, bottom - 10.0);
         assert_eq!(sim.commands(), [Command::OpenPath(paths[300].clone())]);
+    }
+
+    #[test]
+    fn tab_goes_through_every_file_of_a_shelf_that_scrolls_as_fast_as_a_held_key_repeats() {
+        let files = Files::new();
+        let paths: Vec<_> = (0..40).map(|i| files.add("", &format!("{i}.txt"))).collect();
+        let mut sim = sim_in(&files);
+        drop_files(&mut sim, &paths);
+        open(&mut sim);
+        assert_eq!(sim.state()["focus"], "held", "opened by a click, the view has the keyboard");
+        // "Clear", then the files as they are read, thirty a second: far faster than the grid scrolls after the mark
+        for _ in 0..=paths.len() {
+            sim.key(Key::Tab);
+            sim.run(2.0 / 60.0);
+        }
+        sim.key(Key::Enter);
+        sim.run(0.1);
+        assert_eq!(sim.commands(), [Command::OpenPath(paths[39].clone())], "the last file, ten rows below what showed at first");
+        // and after the last comes "Clear" again
+        sim.key(Key::Tab);
+        sim.key(Key::Enter);
+        sim.run(0.1);
+        assert!(saved(&files).is_empty());
     }
 
     #[test]

@@ -300,7 +300,7 @@ impl Island {
             ui: UiState::default(),
             inbox: Vec::new(),
             commands: Vec::new(),
-            facts: Facts { now: 0.0, wall, visible: true, home_open: false },
+            facts: Facts { now: 0.0, wall, visible: true, home_open: false, any_view_open: false },
             last_update: None,
             wall_offset: None,
             moved: false,
@@ -603,6 +603,7 @@ impl Island {
                 // (as when a view closes)
                 self.gfx.mips.clear();
                 self.views = Views::default();
+                self.ui.focus = None;
                 self.capture_keys(false); // what the view before was reading keys for is over
             }
         } else {
@@ -616,10 +617,11 @@ impl Island {
     fn close_view(&mut self) {
         if self.open.take().is_some() {
             // Small copies of what it showed, private pictures among them, go with it, and
-            // so does what the island's own views keep.
+            // so do what the island's own views keep and the keyboard's mark.
             self.gfx.mips.clear();
             self.views = Views::default();
             self.ui.drop_press();
+            self.ui.focus = None;
             self.capture_keys(false);
             // With "open on hover", a pointer that is still on the glass would open a view
             // again on the spot, and undo every close.
@@ -779,8 +781,10 @@ impl Island {
             // reading (below) is still down, and would go on to close the view.
             Key::Escape if !self.capturing && key.repeat => return,
             Key::Escape if !self.capturing => self.close_view(),
-            // (a view that is reading key combinations gets Escape too, to end the reading)
-            _ => self.ui.input.keys.push(key),
+            // (a view that is reading key combinations gets every key: Escape to end the
+            // reading, and Tab, Enter and Space, which then mark and press nothing)
+            _ if self.capturing => self.ui.input.keys.push(key),
+            _ => self.ui.key(key),
         }
         self.dirty = true;
     }
@@ -803,7 +807,7 @@ impl Island {
         let hz = self.display.refresh_hz;
         self.step_cap = if self.moved { 0.05 } else { 1.0 / if hz.is_finite() { hz.clamp(30.0, 500.0) } else { 60.0 } };
         let dt = self.last_update.map_or(0.0, |last| (now - last).clamp(0.0, self.step_cap as f64)) as f32;
-        self.last_update = Some(now);
+        let before = self.last_update.replace(now).unwrap_or(now);
         (self.facts.now, self.facts.wall) = (now, (self.env.wall)());
         if !std::mem::replace(&mut self.started, true) {
             self.apply_config();
@@ -872,6 +876,7 @@ impl Island {
         self.dirty |= visible != self.facts.visible;
         self.facts.visible = visible;
         self.facts.home_open = showing == Showing::View(View::Home);
+        self.facts.any_view_open = self.open.is_some();
         if !visible {
             // nothing on screen to fade from when it comes back, and nothing for the pointer to be on
             (self.main.ghost, self.bubble.ghost, self.rendered) = (None, None, None);
@@ -916,7 +921,8 @@ impl Island {
             moving |= spring.step(dt);
         }
         let reduce = self.cfg.appearance.reduce_motion;
-        let fading = self.main.fading(now, reduce) || self.bubble.fading(now, reduce);
+        // (as of the update before, not of now: the frame a fade ends on is still to be drawn)
+        let fading = self.main.fading(before, reduce) || self.bubble.fading(before, reduce);
         let (lighting, travels) = self.light(lit.as_ref(), dt, jump, moving || fading || self.ui.wants_frame);
         moving |= lighting;
         for face in [&mut self.main, &mut self.bubble] {

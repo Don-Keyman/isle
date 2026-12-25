@@ -188,7 +188,7 @@ pub fn draw(ui: &mut Ui, host: &mut Host, area: Rect, capture: &mut Option<Captu
             Some(_) => {
                 ui.canvas().fill_rrect(target, THEME.radius_small, THEME.tile_hover);
                 ui.canvas().stroke_rrect(target.inset(0.5), THEME.radius_small, 1.0, THEME.ink);
-                ui.interact(&action.id, target)
+                ui.interact_with_radius(&action.id, target, THEME.radius_small)
             }
             None => lit(ui, &action.id, target),
         };

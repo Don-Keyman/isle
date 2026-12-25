@@ -1,11 +1,12 @@
 //! The widgets. Each takes the rectangle it fills; the clickable ones take an id first.
 
-use super::{Id, Response, Ui, THEME};
+use super::{Id, Response, Ui, MARK, THEME};
 use crate::color::Color;
 use crate::geom::{rect, vec2, Rect, Size};
 use crate::gfx::{Align, Brush, Icon, TextStyle};
 use crate::image::Image;
 use crate::spring::Spring;
+use crate::sys::Key;
 use std::hash::Hash;
 
 /// How long a marquee rests at each end, and how fast it moves (logical pixels a second).
@@ -108,6 +109,7 @@ impl Ui<'_, '_> {
         };
         let alpha = self.spring(id, alpha, Spring::new(alpha).tuned(0.15, 1.0));
         self.canvas.fill_rrect(rect, radius, Color::WHITE.with_alpha(alpha));
+        self.mark(id, rect, radius);
         response
     }
 
@@ -136,6 +138,7 @@ impl Ui<'_, '_> {
         let side = rect.w.min(rect.h);
         self.canvas.fill_circle(rect.center(), side / 2.0, Color::WHITE.with_alpha(alpha));
         self.canvas.icon(icon, Rect::from_center(rect.center(), Size { w: (side / 2.0).round(), h: (side / 2.0).round() }), THEME.ink);
+        self.mark(id, Rect::from_center(rect.center(), Size { w: side, h: side }), side / 2.0);
         response.clicked
     }
 
@@ -154,12 +157,15 @@ impl Ui<'_, '_> {
         self.canvas.fill_rrect(track, 10.0, THEME.track.lerp(THEME.ink, t).fade(1.0 + lift / THEME.track.a * (1.0 - t)));
         let knob = vec2(track.x + 10.0 + 16.0 * t, track.center().y);
         self.canvas.fill_circle(knob, 7.0, THEME.mute.lerp(Color::BLACK, t));
+        // (around the switch and clear of it: on a track that is ink the ring would not show)
+        self.mark(id, track.inset(-2.0 * MARK), 10.0 + 2.0 * MARK);
         response.clicked
     }
 
     /// A horizontal slider for a value from 0 to 1: drag it, or turn the wheel over it
-    /// (5% a notch). True on every frame in which the user changed the value. While it is
-    /// being dragged it shows where the pointer is, whatever `value` was set to meanwhile.
+    /// (5% a notch). Under the keyboard's mark Left and Right move it by as much, Home
+    /// and End to its ends. True on every frame in which the user changed the value. While
+    /// it is being dragged it shows where the pointer is, whatever `value` was set to meanwhile.
     /// A value outside 0 to 1 is read as the nearer end, NaN or an infinity as 0, and
     /// handed back so; that alone is not a change.
     pub fn slider(&mut self, id: impl Hash, rect: Rect, value: &mut f32) -> bool {
@@ -174,13 +180,33 @@ impl Ui<'_, '_> {
             v = ((p.x - track.x) / track.w).clamp(0.0, 1.0);
         } else {
             v = (v + self.take_wheel(rect) * 0.05).clamp(0.0, 1.0);
+            if self.st.focus == Some(id) {
+                let st = &mut *self.st;
+                for key in &st.focus_keys {
+                    v = match key {
+                        Key::Left => (v - 0.05).max(0.0),
+                        Key::Right => (v + 0.05).min(1.0),
+                        Key::Home => 0.0,
+                        Key::End => 1.0,
+                        _ => v,
+                    };
+                }
+                // (what the new value does shows in the next frame, as after a notch of the wheel)
+                st.wants_frame |= v != before;
+            }
         }
         *value = v;
         let grow = self.spring(id, if response.hovered || dragging { 8.0 } else { 6.0 }, Spring::new(6.0).tuned(0.15, 1.0));
         let c = &mut *self.canvas;
         c.fill_rrect(track, 2.0, THEME.track);
         c.fill_rrect(Rect { w: track.w * v, ..track }, 2.0, THEME.ink);
-        c.fill_circle(vec2(track.x + track.w * v, track.center().y), grow, THEME.ink);
+        let knob = vec2(track.x + track.w * v, track.center().y);
+        c.fill_circle(knob, grow, THEME.ink);
+        // A pill as long as the slider, and as clear of the knob as the ring of a switch is of
+        // its track: of a knob at an end of its track too, where the pill gives way to it.
+        let clear = grow + 2.0 * MARK;
+        let (left, right) = (rect.x.min(knob.x - clear), rect.right().max(knob.x + clear));
+        self.mark(id, Rect { x: left, y: knob.y - clear, w: right - left, h: 2.0 * clear }, f32::MAX);
         v != before
     }
 
@@ -208,6 +234,7 @@ impl Ui<'_, '_> {
         for (i, label) in labels.iter().enumerate() {
             let style = if i == *selected { THEME.primary(THEME.small) } else { THEME.secondary(THEME.small) };
             self.label_in(segment(i).inset_xy(6.0, 0.0), label, Align::Center, &style);
+            self.mark(Id(super::hash(id.0, i)), segment(i), THEME.radius_small);
         }
         *selected != before
     }
@@ -235,7 +262,8 @@ impl Ui<'_, '_> {
 
     /// A box that scrolls with the wheel. Inside `f`, [`rect`](Ui::rect) is the content's
     /// box: as wide as `rect`, `content_height` tall, already moved by the scroll position.
-    /// Lay the content out from its top as if nothing scrolled.
+    /// Lay the content out from its top as if nothing scrolled. A control in it that the
+    /// keyboard's mark comes to, or that a key works, is brought into sight.
     pub fn scroll(&mut self, id: impl Hash, rect: Rect, content_height: f32, f: impl FnOnce(&mut Ui)) {
         let id = self.id(id);
         let max = (content_height - rect.h).max(0.0);
@@ -251,9 +279,24 @@ impl Ui<'_, '_> {
         self.canvas.push_clip(rect);
         let clip = self.clip.map_or(Some(rect), |outer| outer.intersect(rect)).unwrap_or_default();
         let content = Rect { y: rect.y - at, h: content_height.max(rect.h), ..rect };
+        let outside = self.st.reveal.take();
         let mut child = Ui { rect: content, seed: id.0, clip: Some(clip), ..self.reborrow() };
         f(&mut child);
         self.canvas.pop_clip();
+        match self.st.reveal {
+            // A key has brought the mark to a control in here, or works the marked one: it
+            // comes into sight, clear of the soft edges. (Top first: of one taller than the
+            // box, its beginning shows.)
+            Some(marked) => {
+                let top = marked.y - content.y;
+                let to = target.max(top + marked.h + SCROLL_FADE - rect.h).min(top - SCROLL_FADE).clamp(0.0, max);
+                if to != target {
+                    *self.memory(id, 0.0) = to as f64;
+                    self.request_frame();
+                }
+            }
+            None => self.st.reveal = outside,
+        }
 
         if max > 0.0 {
             // Where there is more above or below, the content fades out toward the edge of
@@ -509,7 +552,8 @@ mod tests {
         let (mut zero, mut off, mut choice) = (0.0, false, 0);
         let none = rect(40.0, 40.0, 0.0, 0.0);
         let image = Image::new(2, 2, vec![255; 16]).unwrap();
-        for _ in 0..3 {
+        // (eight frames: in the last six the keyboard's mark is drawn too, on each control in turn)
+        for _ in 0..8 {
             bench.frame(|ui| {
                 ui.slider("s", ROW, &mut zero); // nothing of it is filled at 0
                 ui.progress_bar(ROW, 0.0, THEME.sky);
@@ -529,8 +573,196 @@ mod tests {
                 ui.icon(none, Icon::X, THEME.ink);
                 ui.label(none, "Text", &THEME.primary(THEME.body));
             });
+            bench.key(Key::Tab, false);
         }
+        assert!(bench.st.focus.is_some(), "the mark was on them, on those without room too");
         assert_eq!(crate::sim::complaints::count(), before, "a warning a frame fills the log of an island that animates");
+    }
+
+    /// Whether the pixel is drawn in ink, as the keyboard's mark is. (No fill of a tile is, nor the knob of a switch.)
+    fn in_ink(bench: &Bench, x: u32, y: u32) -> bool {
+        let [red, .., alpha] = bench.surface.pixel(x, y);
+        red > 200 && alpha > 200
+    }
+
+    #[test]
+    fn enter_and_space_work_the_widgets_as_a_click_does() {
+        let mut bench = Bench::new();
+        let (mut on, mut choice) = (false, 0);
+        let draw = |bench: &mut Bench, on: &mut bool, choice: &mut usize| {
+            bench.frame(|ui| {
+                let button = ui.button("go", rect(10.0, 10.0, 80.0, 30.0), "Go");
+                let tile = ui.tile("tile", rect(100.0, 10.0, 80.0, 30.0)).clicked;
+                let icon = ui.icon_button("x", rect(190.0, 10.0, 30.0, 30.0), Icon::X);
+                ui.toggle("t", rect(10.0, 50.0, 200.0, 30.0), on);
+                ui.segmented("seg", rect(10.0, 90.0, 240.0, 30.0), &["One", "Two", "Three"], choice);
+                (button, tile, icon)
+            })
+        };
+        draw(&mut bench, &mut on, &mut choice);
+        // each press of Tab goes on to the next widget, and the key after it works that one
+        for (key, clicked) in [(Key::Enter, (true, false, false)), (Key::Space, (false, true, false)), (Key::Enter, (false, false, true))] {
+            bench.key(Key::Tab, false);
+            bench.key(key, false);
+            assert_eq!(draw(&mut bench, &mut on, &mut choice), clicked, "{key:?}");
+        }
+        bench.key(Key::Tab, false);
+        bench.key(Key::Space, false);
+        draw(&mut bench, &mut on, &mut choice);
+        assert!(on, "the switch is flipped");
+        bench.key(Key::Enter, false);
+        draw(&mut bench, &mut on, &mut choice);
+        assert!(!on, "and flipped back");
+        // every choice of a row of choices is a stop on Tab's way
+        (0..3).for_each(|_| bench.key(Key::Tab, false));
+        draw(&mut bench, &mut on, &mut choice);
+        assert_eq!(choice, 0, "the mark alone picks nothing");
+        bench.key(Key::Enter, false);
+        draw(&mut bench, &mut on, &mut choice);
+        assert_eq!(choice, 2);
+        bench.key(Key::Tab, true);
+        bench.key(Key::Space, false);
+        draw(&mut bench, &mut on, &mut choice);
+        assert_eq!(choice, 1);
+        // after the last choice comes the first widget again
+        (0..2).for_each(|_| bench.key(Key::Tab, false));
+        bench.key(Key::Enter, false);
+        assert_eq!(draw(&mut bench, &mut on, &mut choice), (true, false, false));
+    }
+
+    #[test]
+    fn a_marked_slider_moves_with_the_arrows_and_jumps_with_home_and_end() {
+        let mut bench = Bench::new();
+        let mut v = 0.5;
+        let draw = |bench: &mut Bench, v: &mut f32| {
+            bench.frame(|ui| {
+                ui.button("other", rect(10.0, 60.0, 80.0, 30.0), "Other");
+                ui.slider("s", ROW, v)
+            })
+        };
+        draw(&mut bench, &mut v);
+        bench.key(Key::Right, false);
+        assert!(!draw(&mut bench, &mut v) && v == 0.5, "not while the mark is nowhere");
+        bench.key(Key::Tab, false);
+        bench.key(Key::Right, false);
+        assert!(!draw(&mut bench, &mut v) && v == 0.5, "nor while it is on something else");
+
+        bench.key(Key::Tab, false);
+        bench.key(Key::Right, false);
+        assert!(draw(&mut bench, &mut v), "the slider says that the user moved it");
+        assert!((v - 0.55).abs() < 1e-6, "by as much as a notch of the wheel: {v}");
+        assert!(bench.st.wants_frame, "what the new value does shows in the next frame");
+        (0..3).for_each(|_| bench.key(Key::Left, false));
+        assert!(draw(&mut bench, &mut v));
+        assert!((v - 0.4).abs() < 1e-6, "every press between two frames counts: {v}");
+        bench.key(Key::End, false);
+        assert!(draw(&mut bench, &mut v) && v == 1.0);
+        bench.key(Key::Right, false);
+        assert!(!draw(&mut bench, &mut v) && v == 1.0, "at the end there is nowhere to go");
+        bench.key(Key::Home, false);
+        assert!(draw(&mut bench, &mut v) && v == 0.0);
+        // Enter and Space are no keys of a slider
+        bench.key(Key::Enter, false);
+        bench.key(Key::Space, false);
+        assert!(!draw(&mut bench, &mut v) && v == 0.0);
+        assert!(!draw(&mut bench, &mut v) && !bench.st.wants_frame, "and at rest it asks for nothing");
+    }
+
+    #[test]
+    fn tab_brings_a_control_into_sight_where_its_box_scrolls() {
+        let mut bench = Bench::new();
+        let area = rect(10.0, 10.0, 200.0, 100.0);
+        // ten rows of 40 in a box of 100, beside a button that does not scroll
+        let draw = |bench: &mut Bench| {
+            bench.frame(|ui| {
+                ui.button("beside", rect(220.0, 10.0, 60.0, 30.0), "Up");
+                let mut tops = Vec::new();
+                ui.scroll("list", area, 400.0, |ui| {
+                    for (i, row) in rows(ui.rect(), 40.0, 10) {
+                        tops.push(row.y);
+                        ui.button(("row", i), row.inset(2.0), "Row");
+                    }
+                });
+                tops
+            })
+        };
+        // where the list has come to rest after a key
+        let after = |bench: &mut Bench, key: Key, shift: bool| {
+            bench.key(key, shift);
+            let mut tops = Vec::new();
+            (0..60).for_each(|_| tops = draw(bench));
+            assert!(!bench.st.wants_frame, "it comes to rest");
+            tops[0]
+        };
+        draw(&mut bench);
+        assert_eq!(after(&mut bench, Key::Tab, false), 10.0, "the button beside the list");
+        assert_eq!(after(&mut bench, Key::Tab, false), 10.0, "the first row is in sight");
+        assert_eq!(after(&mut bench, Key::Tab, false), 10.0, "and so is the second, clear of the soft edge");
+        // The third row is cut by the box. It comes up until it shows whole, with the soft
+        // edge (16) clear below it: its button ends 118 down the list, in a box of 100.
+        assert_eq!(after(&mut bench, Key::Tab, false), 10.0 - 34.0);
+        assert!(in_ink(&bench, 110, 10 + 82 - 34), "there the mark is drawn: the top of its ring");
+        assert_eq!(after(&mut bench, Key::Tab, false), 10.0 - 74.0, "one row on");
+        // The wheel still moves the list, and the mark does not pull it back.
+        bench.move_to(50.0, 50.0);
+        bench.st.input.wheel.y = -100.0;
+        (0..90).for_each(|_| _ = draw(&mut bench));
+        assert_eq!(draw(&mut bench)[0], 10.0 - 300.0, "the end of the list, with the marked row far above the box");
+        // A key that works the marked row does: it comes down until the soft edge at the top is clear of it.
+        assert_eq!(after(&mut bench, Key::Enter, false), 10.0 - 106.0, "the fourth row: its button begins 122 down the list");
+        assert_eq!(after(&mut bench, Key::Tab, true), 10.0 - 66.0, "and the third after it, 40 higher");
+        assert_eq!(after(&mut bench, Key::Tab, true), 10.0 - 26.0, "the second");
+        assert_eq!(after(&mut bench, Key::Tab, true), 10.0, "the first: the list is at its top, where nothing is soft");
+        assert_eq!(after(&mut bench, Key::Tab, true), 10.0, "the button beside the list: nothing scrolls for that");
+        assert_eq!(after(&mut bench, Key::Tab, true), 10.0 - 300.0, "and round to the last row, at the far end");
+    }
+
+    #[test]
+    fn the_mark_is_a_ring_in_the_shape_of_what_it_is_on() {
+        let mut bench = Bench::new();
+        let (mut on, mut v) = (true, 0.5);
+        let draw = |bench: &mut Bench, on: &mut bool, v: &mut f32| {
+            bench.frame(|ui| {
+                ui.tile("tile", rect(10.0, 10.0, 100.0, 60.0));
+                ui.icon_button("x", rect(120.0, 10.0, 32.0, 32.0), Icon::X);
+                ui.toggle("t", rect(10.0, 80.0, 200.0, 30.0), on);
+                ui.slider("s", rect(10.0, 120.0, 200.0, 30.0), v);
+            })
+        };
+        let next = |bench: &mut Bench, on: &mut bool, v: &mut f32| {
+            bench.key(Key::Tab, false);
+            draw(bench, on, v);
+        };
+        draw(&mut bench, &mut on, &mut v);
+        assert!(!in_ink(&bench, 60, 11) && !in_ink(&bench, 136, 11) && !in_ink(&bench, 110, 126), "no mark before Tab");
+        // A tile: along the inside of its edge, two pixels wide, round where the tile is.
+        next(&mut bench, &mut on, &mut v);
+        assert!(in_ink(&bench, 60, 10) && in_ink(&bench, 60, 11) && !in_ink(&bench, 60, 12), "its top edge");
+        assert!(in_ink(&bench, 10, 40) && in_ink(&bench, 109, 40) && in_ink(&bench, 60, 69), "left, right and bottom");
+        assert!(!in_ink(&bench, 11, 11) && in_ink(&bench, 15, 15), "the corner is the tile's, of radius 16");
+        assert!(!in_ink(&bench, 60, 9) && !in_ink(&bench, 9, 40) && !in_ink(&bench, 110, 40) && !in_ink(&bench, 60, 70), "nothing of it is outside the tile");
+        // A round button: a circle.
+        next(&mut bench, &mut on, &mut v);
+        assert!(!in_ink(&bench, 60, 11), "the mark has left the tile");
+        assert!(in_ink(&bench, 136, 11) && in_ink(&bench, 121, 26) && !in_ink(&bench, 122, 12), "round, not square");
+        // A switch: around the track and clear of it, so that it shows on a track that is ink.
+        next(&mut bench, &mut on, &mut v);
+        // (the track is 174..210 across and 85..105 down)
+        assert!(in_ink(&bench, 192, 81) && in_ink(&bench, 192, 82), "the ring, four pixels above the track");
+        assert!(!in_ink(&bench, 192, 83) && !in_ink(&bench, 192, 84), "two of them are the gap");
+        assert!(in_ink(&bench, 192, 86), "then the track, which is on");
+        // A slider: a pill 20 high, as long as the slider's box (10..210) and inside it.
+        next(&mut bench, &mut on, &mut v);
+        assert!(!in_ink(&bench, 192, 81));
+        assert!(in_ink(&bench, 110, 125) && in_ink(&bench, 110, 126) && !in_ink(&bench, 110, 128), "above the knob, clear of it");
+        assert!(in_ink(&bench, 110, 144) && in_ink(&bench, 10, 135) && in_ink(&bench, 209, 135), "below it and at both ends");
+        assert!(!in_ink(&bench, 110, 123) && !in_ink(&bench, 9, 135) && !in_ink(&bench, 210, 135), "nothing of it is outside the box");
+        assert!(!in_ink(&bench, 11, 126), "and its ends are round");
+        // With the knob at an end of its track (6 around x = 18) the pill gives way: it is as clear of the knob there.
+        bench.key(Key::Home, false);
+        draw(&mut bench, &mut on, &mut v);
+        assert!(in_ink(&bench, 8, 135) && in_ink(&bench, 9, 135) && !in_ink(&bench, 7, 135), "the ring, two pixels out of the box");
+        assert!(!in_ink(&bench, 10, 135) && !in_ink(&bench, 11, 135) && in_ink(&bench, 12, 135), "two pixels of nothing, the knob");
     }
 
     #[test]

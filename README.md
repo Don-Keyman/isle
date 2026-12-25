@@ -5,6 +5,8 @@ music that is playing, a volume change, a timer, a build, a download, which app 
 microphone. Click it and it opens into controls for that thing. Each kind of thing is a module
 that you can switch on or off, and any script can post its own progress with the `isle` command.
 
+![The pill shows the time, then a backup of photos whose progress lights its edge all the way round, then a banner that says 1,204 photos are saved, then the time again](docs/img/progress.gif)
+
 It looks like a piece of black status glass: a rounded pill with a thin light outline and white
 text. Progress is not a bar inside it. The outline itself lights up, so a build at 60% is a pill
 whose edge is 60% lit. When a second thing is going on, a small round bubble sits beside the pill.
@@ -12,8 +14,8 @@ When nothing is going on, the pill shows the time.
 
 ![The pill while photos are backed up, its edge lit to 42%, 87% and 100%](docs/img/progress.png)
 
-![The view of the Media module: cover, title, position and playback buttons](docs/img/player.png)
-![Home, with nothing going on: tiles for sound, timers, load, privacy, drives, clipboard and shelf, and the quick actions](docs/img/home.png)
+![Music plays: the pill, with the cover, the title and bars that move with the sound, opens into the view of the Media module (cover, title, position and playback buttons) and closes again](docs/img/music.gif)
+![Home, with nothing going on, closes into the pill and opens from it again: tiles for sound, timers, load, privacy, drives, clipboard and shelf, and the quick actions](docs/img/home.gif)
 
 These pictures come from the simulator, over a light and a dark background; what they show is made up.
 
@@ -27,8 +29,22 @@ Windows 11. No administrator rights are needed.
 
 ## Getting it
 
-There is no ready-made download: you build Isle from source, once, which takes a few minutes. You need git and
-[rustup](https://rustup.rs), and no Visual Studio. In PowerShell:
+Download `Isle-<version>-windows-x64.zip` from the
+[latest release](https://github.com/Don-Keyman/isle/releases/latest), unpack it where you want Isle to live and start
+`isle-app.exe`. Nothing is installed, and nothing else is needed.
+
+The programs are not signed. The first start may bring up "Windows protected your PC": choose "More info", then "Run
+anyway". To check the download before that, compare it with `SHA256SUMS.txt` from the same release:
+
+```
+Get-FileHash Isle-<version>-windows-x64.zip -Algorithm SHA256
+```
+
+Each release is built on GitHub from the tagged source; `.github/workflows/release.yml` is the whole recipe.
+
+### Building it yourself
+
+This takes a few minutes. You need git and [rustup](https://rustup.rs), and no Visual Studio. In PowerShell:
 
 ```
 rustup toolchain install 1.97.0-x86_64-pc-windows-gnu --profile minimal --component llvm-tools
@@ -83,6 +99,12 @@ Changes apply at once.
 is at first). In the settings file it is `opacity` under `appearance`, from 0.4 to 1. From Command Prompt:
 `isle call shell config.set "{\"path\":\"appearance.opacity\",\"value\":0.8}"`
 
+**Keyboard.** An open view can be worked without the mouse. Tab goes to the next control and Shift+Tab to
+the one before, round and round, and a ring marks the one you are on. Enter or Space presses it as a click
+would: a tile opens, a switch flips. On a slider, Left and Right move it, and Home and End go to its ends.
+Escape closes the view. The ring appears when you press Tab and goes away when you click.
+
+The keys work in a view that has the keyboard: one you opened with a click or with a shortcut.
 A view opened from the tray icon, by a command or on hover does not take the keyboard until you click in
 it. It closes
 shortly after the pointer leaves it, or after eight seconds if the pointer never gets there.
@@ -111,7 +133,7 @@ If the island is gone:
 | Brightness | Sliders for the brightness of your monitors | off |
 | Lock keys | Changes of Caps Lock, Num Lock and Scroll Lock | on |
 | Timers | Up to 64 timers, and a stopwatch. Finished timers count until they are cleared | on |
-| Live activities | Progress and messages that scripts and tools post with the `isle` command | on |
+| Live activities | Progress, messages and questions that scripts and tools post with the `isle` command | on |
 | App progress | Percentages found in window titles, and Explorer's file copies | on |
 | Downloads | Browser downloads in progress and finished | on |
 | System | Processor, graphics, memory and network load; optionally in the pill | on |
@@ -131,19 +153,22 @@ If the island is gone:
 isle run -- cargo build --release
 isle notify "Backup finished" "1,204 photos saved" --color mint
 isle timer 5m Tea
+isle ask "Agent" "Delete 14 files in the build folder?" --button Allow --button Deny
 ```
 
 The first shows a command for as long as it runs and says whether it succeeded. The second shows a
-message, the third starts a timer. [docs/LIVE-ACTIVITIES.md](docs/LIVE-ACTIVITIES.md) has the rest:
+message, the third starts a timer. The fourth asks a question: the list of activities opens with the two
+buttons, and the command waits for your click and prints the label of the button, so that a script or a
+coding agent can act on your answer. [docs/LIVE-ACTIVITIES.md](docs/LIVE-ACTIVITIES.md) has the rest:
 progress from a script or from another program's output, and the pipe behind it all.
 
 ## Shortcuts
 
-No shortcut is set at first. In Settings, on the Shortcuts page, click a row and press the keys you
-want. Backspace clears the row. Keys that another action of Isle had go to the new one. If Windows or
-another app already uses the combination, the row says so. A shortcut needs Ctrl, Alt or Win, unless its
-key is a function key. A function key alone no longer reaches other apps while Isle runs. Alt+F4 and Ctrl
-with a single letter are refused, because other apps need them.
+No shortcut is set at first. In Settings, on the Shortcuts page, click a row (or go to it with Tab and
+press Enter) and press the keys you want. Backspace clears the row. Keys that another action of Isle had
+go to the new one. If Windows or another app already uses the combination, the row says so. A shortcut
+needs Ctrl, Alt or Win, unless its key is a function key. A function key alone no longer reaches other
+apps while Isle runs. Alt+F4 and Ctrl with a single letter are refused, because other apps need them.
 These actions can have one, as long as their module is on:
 
 - Island: open or close the island, open Home
@@ -188,6 +213,8 @@ under your account can use it as the `isle` command does: post activities, chang
   more than eight wait, the oldest successes are left out, and without any the oldest messages and
   cancelled ones. A timer still plays its sound and stays listed as done.
 - The wheel over the pill switches activities. It does not change the volume.
+- Screen readers such as Narrator do not read the island. In a view the keyboard reaches every control
+  but two: on the shelf, "show in folder" and "remove" appear only under the pointer.
 - Motion costs processor time: on a fast desktop PC with a 2560x1440 monitor, about 6% of one core while a lit
   edge travels or the music bars move, and about 0.1% at rest. Two switches end it: "Bars move with the sound" under Media in
   Settings, and "Reduce motion" on the General page.
