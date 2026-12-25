@@ -496,9 +496,9 @@ no hotkeys and never take the keyboard, so none of this could be seen there.
 
 - A real click on the pill, Escape, wheel and hover, and the keyboard handed to the island and back to the app before.
   (One real click on a button of a question was made on 0.3.0, and `isle ask` printed its label.)
-- The Claude Code plugin with a person at the prompt of Claude Code's own terminal, and installed from GitHub. It
-  was run with `claude -p` and as a host that is asked for permissions over the SDK's stream (Claude Code 2.1.358),
-  and installed from a folder on the PC.
+- The Claude Code plugin with a person at the prompt of Claude Code's own terminal. It was run with `claude -p`
+  and as a host that is asked for permissions over the SDK's stream (Claude Code 2.1.358), and installed from
+  GitHub.
 - A real update of Isle while a script and a question wait. A test island was quit and started again by hand, with
   an activity, an `isle ask` and a request of the plugin on it, and all three went on.
 - Tab, Shift+Tab, Enter, Space and the arrows from a real keyboard, in a view that has it after a click or a hotkey.

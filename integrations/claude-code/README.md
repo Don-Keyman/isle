@@ -150,8 +150,9 @@ elsewhere then stays on the island until the turn ends, and a click on it does n
 
 ## Tested
 
-With Claude Code 2.1.358 on Windows 11, in print mode (`claude -p`) and with a program in the place of an app
-that runs Claude Code and is asked for its permissions (the SDK's stream): Allow and Deny on the island, an
-answer from that program first, a restart of Isle while a request waits, and the turn from prompt to end. Not
-tried with a person at the prompt of Claude Code's own terminal, and not installed from GitHub yet, only from a
-folder.
+With Claude Code 2.1.358 and Isle 0.3.1 on Windows 11, in print mode (`claude -p`) and with a program in the
+place of an app that runs Claude Code and is asked for its permissions (the SDK's stream): Allow and Deny on the
+island, an answer from that program first, and the turn from prompt to end. With the script alone, given the
+events as Claude Code writes them: a restart of Isle while a request waits, and a request that the island has
+to cut. Installed from GitHub into an empty configuration. Not tried with a person at the prompt of Claude
+Code's own terminal.
