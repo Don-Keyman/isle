@@ -43,7 +43,8 @@ fn has_icon(path: &str) -> bool {
 
 #[test]
 fn both_programs_have_an_icon_a_name_and_this_version() {
-    let mut version = env!("CARGO_PKG_VERSION").split('.').map(|part| part.parse().unwrap());
+    // (as build.rs reads it: of 0.4.0-rc1 the three numbers)
+    let mut version = env!("CARGO_PKG_VERSION").split(['.', '-', '+']).map(|part| part.parse().unwrap_or(0));
     let version: [u32; 3] = std::array::from_fn(|_| version.next().unwrap());
     for (path, name) in [(env!("CARGO_BIN_EXE_isle-app"), "Isle"), (env!("CARGO_BIN_EXE_isle"), "Isle command line")] {
         assert_eq!(name_for_exe(path), name, "the name Task Manager shows for {path}");

@@ -180,20 +180,21 @@ impl Ui<'_, '_> {
             v = ((p.x - track.x) / track.w).clamp(0.0, 1.0);
         } else {
             v = (v + self.take_wheel(rect) * 0.05).clamp(0.0, 1.0);
-            if self.st.focus == Some(id) {
-                let st = &mut *self.st;
-                for key in &st.focus_keys {
-                    v = match key {
-                        Key::Left => (v - 0.05).max(0.0),
-                        Key::Right => (v + 0.05).min(1.0),
-                        Key::Home => 0.0,
-                        Key::End => 1.0,
-                        _ => v,
-                    };
-                }
-                // (what the new value does shows in the next frame, as after a notch of the wheel)
-                st.wants_frame |= v != before;
+            let st = &mut *self.st;
+            // (its keys went down while it was marked, wherever Tab has taken the mark since)
+            let mut marked = st.focus == Some(id);
+            for (_, key) in st.focus_keys.iter().filter(|(on, _)| *on == id) {
+                marked = true;
+                v = match key {
+                    Key::Left => (v - 0.05).max(0.0),
+                    Key::Right => (v + 0.05).min(1.0),
+                    Key::Home => 0.0,
+                    Key::End => 1.0,
+                    _ => v,
+                };
             }
+            // (what the new value does shows in the next frame, as after a notch of the wheel)
+            st.wants_frame |= marked && v != before;
         }
         *value = v;
         let grow = self.spring(id, if response.hovered || dragging { 8.0 } else { 6.0 }, Spring::new(6.0).tuned(0.15, 1.0));
@@ -666,6 +667,10 @@ mod tests {
         bench.key(Key::Space, false);
         assert!(!draw(&mut bench, &mut v) && v == 0.0);
         assert!(!draw(&mut bench, &mut v) && !bench.st.wants_frame, "and at rest it asks for nothing");
+        // an arrow, and Tab on to the button before the next frame: the arrow was the slider's
+        bench.key(Key::Right, false);
+        bench.key(Key::Tab, false);
+        assert!(draw(&mut bench, &mut v) && (v - 0.05).abs() < 1e-6, "{v}");
     }
 
     #[test]

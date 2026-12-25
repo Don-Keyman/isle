@@ -195,9 +195,10 @@ pub(crate) struct UiState {
     /// goes; and those of this frame so far.
     order: Vec<Id>,
     seen: Vec<Id>,
-    /// The keys the mark took since the last frame: Tab when it has moved, else what the
-    /// marked control is to do.
-    focus_keys: Vec<Key>,
+    /// The keys the mark took since the last frame, each with the control it is for: Tab
+    /// with the one the mark came to, any other with the one that was marked when it went
+    /// down, wherever the mark has gone since.
+    focus_keys: Vec<(Id, Key)>,
     /// The box of the marked control, once that is drawn in a frame with a key of the
     /// mark's: a scroll area around it brings it into sight.
     reveal: Option<Rect>,
@@ -233,6 +234,9 @@ impl UiState {
         // (Tab goes by what is on the screen: the controls of the frame just drawn)
         std::mem::swap(&mut self.order, &mut self.seen);
         self.seen.clear();
+        // A control that is gone takes the mark with it: one that comes later under its
+        // name, another question's button say, is not marked before anybody went to it.
+        self.focus = self.focus.filter(|id| self.order.contains(id));
         let frame = self.frame;
         self.springs.retain(|_, (_, seen)| *seen == frame);
         self.values.retain(|_, (_, seen)| *seen == frame);
@@ -254,8 +258,8 @@ impl UiState {
         let plain = !(key.mods.ctrl || key.mods.alt || key.mods.win);
         // A mark whose control the last frame did not draw is no mark: it presses nothing.
         let marked = self.focus.and_then(|id| self.order.iter().position(|&drawn| drawn == id));
-        match key.key {
-            Key::Tab if plain => {
+        match (key.key, self.focus) {
+            (Key::Tab, _) if plain => {
                 let (n, back) = (self.order.len(), key.mods.shift);
                 let next = match marked {
                     Some(at) => (at + if back { n - 1 } else { 1 }) % n,
@@ -263,12 +267,12 @@ impl UiState {
                     None => 0,
                 };
                 self.focus = self.order.get(next).copied();
-                self.focus_keys.push(Key::Tab);
+                self.focus_keys.extend(self.focus.map(|to| (to, Key::Tab)));
             }
-            Key::Enter | Key::Space | Key::Left | Key::Right | Key::Home | Key::End if plain && marked.is_some() => {
+            (Key::Enter | Key::Space | Key::Left | Key::Right | Key::Home | Key::End, Some(on)) if plain && marked.is_some() => {
                 // (what a held Enter or Space repeats is no second press: a switch would flicker)
                 if !(key.repeat && matches!(key.key, Key::Enter | Key::Space)) {
-                    self.focus_keys.push(key.key);
+                    self.focus_keys.push((on, key.key));
                 }
             }
             _ => self.input.keys.push(key),
@@ -421,6 +425,16 @@ impl<'a, 'c> Ui<'a, 'c> {
         value
     }
 
+    /// Seconds for which `id` has been asked about in every frame drawn: 0 in the first.
+    /// A frame that does not ask ends the count. For what must have been in sight for a
+    /// while before a click on it counts, such as a button that answers a question: put
+    /// where it is and what it says into `id`, and the count begins anew when either
+    /// changes under the pointer.
+    pub fn shown_for(&mut self, id: impl Hash) -> f64 {
+        let (id, now) = (self.id(id), self.now());
+        now - *self.memory(id, now)
+    }
+
     /// Runs `f` with `rect` as the box to draw in.
     pub fn child(&mut self, rect: Rect, f: impl FnOnce(&mut Ui)) {
         let mut child = Ui { rect, ..self.reborrow() };
@@ -527,7 +541,8 @@ impl<'a, 'c> Ui<'a, 'c> {
         // The keyboard: one more control on Tab's way, and Enter or Space on the marked one is a click.
         st.seen.push(id);
         let marked = st.focus == Some(id);
-        let keyed = marked && st.focus_keys.iter().any(|key| matches!(key, Key::Enter | Key::Space));
+        // (pressed for this one, also if Tab has taken the mark on before this frame)
+        let keyed = st.focus_keys.iter().any(|(on, key)| *on == id && matches!(key, Key::Enter | Key::Space));
         // (Tab came to it, or a key works it: either way it is to be seen)
         if marked && !st.focus_keys.is_empty() {
             st.reveal = Some(rect);
@@ -876,6 +891,35 @@ mod tests {
     }
 
     #[test]
+    fn a_key_presses_the_control_that_was_marked_when_it_went_down() {
+        let mut bench = Bench::new();
+        bench.frame(three);
+        assert_eq!(marked(&mut bench, Tab, false), Some(0));
+        // Enter, and Tab before the next frame: a is pressed, though the mark is on b by then
+        bench.key(Enter, false);
+        bench.key(Tab, false);
+        assert_eq!(bench.frame(three).0, [true, false, false]);
+        assert!(ring_on_b(&bench), "the mark went on");
+        // Tab first: the key is for where the mark came to
+        bench.key(Tab, false);
+        bench.key(Space, false);
+        assert_eq!(bench.frame(three).0, [false, false, true]);
+    }
+
+    #[test]
+    fn shown_for_counts_for_as_long_as_every_frame_asks() {
+        let mut bench = Bench::new();
+        let seen: Vec<f64> = (0..3).map(|_| bench.frame(|ui| ui.shown_for(("answers", 7)))).collect();
+        assert!(seen[0] == 0.0 && (seen[2] - 2.0 / 60.0).abs() < 1e-9, "{seen:?}");
+        // in another place or with another text it is another thing, with a count of its own
+        let (first, other) = bench.frame(|ui| (ui.shown_for(("answers", 7)), ui.shown_for(("answers", 8))));
+        assert!(first > 0.0 && other == 0.0);
+        // a frame that does not ask ends the count
+        bench.frame(|_| {});
+        assert_eq!(bench.frame(|ui| ui.shown_for(("answers", 7))), 0.0);
+    }
+
+    #[test]
     fn a_press_of_the_mouse_takes_the_mark_away() {
         let mut bench = Bench::new();
         bench.frame(three);
@@ -906,7 +950,10 @@ mod tests {
         marked(&mut bench, Tab, false);
         assert_eq!(marked(&mut bench, Tab, false), Some(1));
         bench.frame(without_b);
-        // b is not drawn: Enter is the view's, and nothing else is clicked in b's place
+        // back again, it is not marked: nobody went to it
+        bench.frame(three);
+        assert!(bench.st.focus.is_none() && !ring_on_b(&bench));
+        // nothing is marked: Enter is the view's, and nothing is clicked in b's place
         bench.key(Enter, false);
         assert_eq!(bench.frame(without_b), (false, false, 1));
         // and Tab begins again at the first control

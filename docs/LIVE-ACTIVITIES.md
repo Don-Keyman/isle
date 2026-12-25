@@ -198,9 +198,11 @@ hides the island. The list closes again when the pointer has left it, or after 8
 came. From then on the question waits like any activity: in the pill, unless something with a higher priority is
 there, and a click on it opens the list again. The pill and banners have nothing to click.
 
-A click on a button counts from half a second after the buttons appeared, so that a click that was on its way to
-something else is no answer. The list that opens by itself does not take the keyboard. In a list that you opened
-yourself, Tab goes to the buttons, and Enter or Space presses the one that is marked.
+A click on a button counts once the question has stood in its place, unchanged, for half a second. So a click that
+was on its way to something else is no answer: not when the list has just opened, not when an answer to the
+question above has just moved this one up, and not when the text or the buttons have just changed. The list that
+opens by itself does not take the keyboard. In a list that you opened yourself, Tab goes to the buttons, and Enter
+or Space presses the one that is marked.
 
 A script acts on the answer. In PowerShell:
 
@@ -250,7 +252,8 @@ nobody.
 
 Options: `--button`, `--timeout`, `--icon`, `--color`, `--priority`, and `--id` (by default `ask-` and the
 process id). Two questions that are up at the same time need two ids. Asking under an id that is on the island
-already changes that question, and only one of the two commands gets the answer.
+already puts the new question in that one's place, with its own title, text and buttons, and the list opens for it
+as for any new question. Only one of the two commands gets the answer.
 
 A script that talks to the pipe itself does what `isle ask` does. It starts an activity with `buttons` and then
 asks for the `answer` until there is one:
@@ -278,6 +281,11 @@ asks for the `answer` until there is one:
   Live activities module is switched off.
 - `update` puts buttons on a running activity, changes them, or takes them away with an empty list. The list of
   activities opens by itself when an activity that had no buttons gets some, and not when its buttons change.
+- A `start` under an id that asks already is a new question if its title, its subtitle or its buttons are not the
+  ones that are there: the list opens for it. A `start` that names no subtitle keeps the one that is there, so name
+  it, empty if need be, as `isle ask` does.
+- Whatever changes the title, the subtitle or the buttons of a question, a click counts again only half a second
+  later. A script that rewrites the text of its question every second leaves little time to answer it.
 
 [Talking to the pipe](#talking-to-the-pipe) has the arguments and the errors.
 

@@ -608,6 +608,8 @@ impl Island {
             }
         } else {
             self.open = Some(Open { target, wants_focus, since: now, asked: now, entered: self.hover.is_some(), left: None });
+            // (at once, not with the next update: a request later in this one already goes by it)
+            self.facts.any_view_open = true;
             self.press = None;
             self.ui.drop_press();
         }
@@ -616,6 +618,7 @@ impl Island {
 
     fn close_view(&mut self) {
         if self.open.take().is_some() {
+            self.facts.any_view_open = false;
             // Small copies of what it showed, private pictures among them, go with it, and
             // so do what the island's own views keep and the keyboard's mark.
             self.gfx.mips.clear();
@@ -876,7 +879,6 @@ impl Island {
         self.dirty |= visible != self.facts.visible;
         self.facts.visible = visible;
         self.facts.home_open = showing == Showing::View(View::Home);
-        self.facts.any_view_open = self.open.is_some();
         if !visible {
             // nothing on screen to fade from when it comes back, and nothing for the pointer to be on
             (self.main.ghost, self.bubble.ghost, self.rendered) = (None, None, None);

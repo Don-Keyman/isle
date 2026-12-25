@@ -419,6 +419,7 @@ Layout is plain rectangles: cut `ui.rect()` up with `Rect`'s `inset`, `inset_xy`
 | `ui.scroll(id, rect, content_height, \|ui\| ..)` | A box that scrolls with the wheel. Inside, `ui.rect()` is the content's box, already moved: lay out from its top as if nothing scrolled. `ui::rows(ui.rect(), 40.0, n)` gives the rows of a list. The wheel over the box belongs to the box, also while its content fits: a slider inside it cannot be turned with the wheel, and `ui.input().wheel.y` reads 0 there. A control in it that the keyboard's mark comes to, or that a key works, is brought into sight. |
 | `ui.interact(id, rect) -> Response` | A click target of your own drawing: `hovered`, `pressed`, `clicked`, `dragged`. The keyboard's mark is drawn on it as on a tile; `interact_with_radius(id, rect, radius)` where your shape has other corners. |
 | `ui.child(rect, \|ui\| ..)`, `ui.scope(id, \|ui\| ..)`, `ui.layer(bounds, opacity, scale, \|ui\| ..)` | A sub-box; a namespace for ids; a group faded or scaled as one. |
+| `ui.shown_for(id) -> f64` | Seconds for which `id` has been asked about in every frame drawn; a frame that does not ask ends the count. For a button whose click must not count until it has stood in sight for a while: put its place and its text into the id, and the count begins anew when either changes. |
 
 For what the widgets do not cover (spectrum bars, a sparkline), draw on `ui.canvas()`
 with anything in `gfx`: its module docs are the reference. Same coordinates as

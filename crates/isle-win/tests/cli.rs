@@ -353,7 +353,8 @@ fn ask_prints_nothing_when_the_question_goes_away() {
     // Without `--id` each question has an id of its own.
     let id = requests[0].1["id"].as_str().unwrap();
     assert!(id.strip_prefix("ask-").is_some_and(|pid| pid.parse::<u32>().is_ok()), "{id}");
-    let start = json!({ "id": id, "title": "Agent", "buttons": ["Allow"] });
+    // (no body is said as an empty one, so that none stays from a question that was up under the id)
+    let start = json!({ "id": id, "title": "Agent", "subtitle": "", "buttons": ["Allow"] });
     assert_eq!(requests, [request("activities.start", start), look(id)]);
 }
 

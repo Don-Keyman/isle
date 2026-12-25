@@ -79,8 +79,10 @@ const LABEL_MAX: usize = 20;
 const BUTTONS_TOP: f32 = 8.0;
 const BUTTON: f32 = 36.0;
 const BUTTON_GAP: f32 = 8.0;
-/// A click on a button counts once the buttons have been up this long. The list opens by
-/// itself, perhaps under a click that was on its way to something else: that is no answer.
+/// A click on a button counts once the question has stood where it is, saying what it says,
+/// for this long. The list opens, or its blocks move up after an answer, or another text or
+/// another question takes this one's place, perhaps under a click that was on its way to
+/// something else: that is no answer.
 const HEEDED_AFTER: f64 = 0.5;
 
 /// What a click in an activity's block of the open view asks for.
@@ -132,7 +134,7 @@ struct Item {
     started: f64,
     /// What it asks: the labels of its buttons. Empty: it asks nothing.
     buttons: Vec<String>,
-    /// When its buttons were put up.
+    /// When what it asks was put up: its buttons, or with `start` another question under them.
     asked: f64,
     /// It has ended, or it is a message.
     over: Option<Over>,
@@ -292,7 +294,8 @@ impl Item {
         if !self.buttons.is_empty() {
             let row = line(BUTTONS_TOP + BUTTON).split_top(BUTTONS_TOP).1;
             let width = (row.w - BUTTON_GAP * (self.buttons.len() - 1) as f32) / self.buttons.len() as f32;
-            let heeded = now - self.asked >= HEEDED_AFTER;
+            let place = (row.x.to_bits(), row.y.to_bits());
+            let heeded = ui.shown_for(("answers", place, &self.title, &self.detail, &self.buttons, self.asked.to_bits())) >= HEEDED_AFTER;
             for (i, label) in self.buttons.iter().enumerate() {
                 if ui.button(("answer", i), Rect { x: row.x + (width + BUTTON_GAP) * i as f32, w: width, ..row }, label) && heeded {
                     act = Some(Act::Answer(i));
@@ -439,13 +442,18 @@ impl Activities {
             None if self.items.iter().filter(|item| item.over.is_none()).count() >= RUNNING_MAX => return Err("too many activities".into()),
             None => Item::new(format!("run:{id}"), id, cx.now),
         };
-        let asked = !item.buttons.is_empty();
+        // (what it asks, if it asks: the title, the text under it and the buttons)
+        let question = |item: &Item| (!item.buttons.is_empty()).then(|| (item.title.clone(), item.detail.clone(), item.buttons.clone()));
+        let before = question(&item);
         item.apply(args, cx.now)?; // on a copy: a request that is refused changes nothing
         // (`update` may take the buttons away with an empty list; `start` has none to take)
         if let Some(buttons) = buttons(args, start as usize)? {
             item.buttons = buttons;
         }
-        if !asked && !item.buttons.is_empty() {
+        let asks = question(&item);
+        // New: it asked nothing before, or `start` puts another question under an id that
+        // still asks one (the command that asked that was killed, say).
+        if asks.is_some() && (before.is_none() || start && asks != before) {
             item.asked = cx.now;
             // A question that is new opens the view, where its buttons are, so that it is seen.
             // Not over a view that is open, whoever's it is: what the user has open is not taken away.

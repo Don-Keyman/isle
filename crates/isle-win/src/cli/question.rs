@@ -16,7 +16,8 @@ const POLL: Duration = Duration::from_millis(250);
 pub fn run(args: &[String]) -> Result<i32, String> {
     let options = Options::parse(args, &["button=", "id=", "timeout=", "icon=", "color=", "priority="])?;
     let what = match options.words[..] {
-        [title] => json!({ "title": title }),
+        // (no body is an empty one: under an id that is still up, the body of the question before would stay)
+        [title] => json!({ "title": title, "subtitle": "" }),
         _ => {
             let [title, body] = options.exactly(["title", "body"])?;
             json!({ "title": title, "subtitle": body })

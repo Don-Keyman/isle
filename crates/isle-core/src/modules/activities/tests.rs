@@ -1069,10 +1069,17 @@ fn a_question_that_is_new_asks_for_the_view_unless_one_is_open() {
     assert_eq!(opened("start", json!({ "id": "a", "title": "Agent", "buttons": two }), false), open("a"));
     assert_eq!(opened("start", json!({ "id": "b", "title": "Building" }), false), None, "it asks nothing");
     assert_eq!(opened("update", json!({ "id": "b", "buttons": ["Stop"] }), false), open("b"));
-    // not again for one that asks already, whatever the request changes
+    // not again for one that asks already, whatever an update changes
     assert_eq!(opened("update", json!({ "id": "a", "buttons": ["Yes", "No", "Later"] }), false), None);
     assert_eq!(opened("update", json!({ "id": "a", "progress": 0.5 }), false), None);
-    assert_eq!(opened("start", json!({ "id": "a", "title": "Agent", "buttons": two }), false), None);
+    assert_eq!(opened("update", json!({ "id": "a", "subtitle": "Still there?" }), false), None);
+    // nor for a start that asks what it asks already
+    let same = json!({ "id": "a", "title": "Agent", "subtitle": "Still there?", "buttons": ["Yes", "No", "Later"] });
+    assert_eq!(opened("start", same, false), None);
+    // a start that asks something else is a new question: other buttons, another text
+    assert_eq!(opened("start", json!({ "id": "a", "title": "Agent", "buttons": two }), false), open("a"));
+    assert_eq!(opened("start", json!({ "id": "a", "title": "Agent", "subtitle": "Delete it?", "buttons": two }), false), open("a"));
+    assert_eq!(opened("start", json!({ "id": "a", "title": "Agent", "subtitle": "Delete it?", "buttons": two }), true), None);
     // taken away and given again, it is a new question
     assert_eq!(opened("update", json!({ "id": "b", "buttons": [] }), false), None);
     assert_eq!(opened("update", json!({ "id": "b", "buttons": ["Stop"] }), false), open("b"));
@@ -1114,6 +1121,23 @@ fn a_new_question_opens_the_view_and_leaves_what_is_open_alone() {
     assert_eq!(sim.state()["view"], "settings");
 }
 
+/// Two requests that the island takes in one go: the second is asked of the island the first left.
+#[test]
+fn a_question_asked_in_the_moment_a_view_opens_or_closes_goes_by_what_is_open_then() {
+    use crate::sys::{IpcCall, SysEvent};
+    let mut sim = island();
+    let request = |target: &str, cmd: &str, args: Value| SysEvent::Ipc(IpcCall { call: 0, request: Request::new(target, cmd, args) });
+    let ask = |id: &str| request("activities", "start", json!({ "id": id, "title": "Agent", "buttons": ["Allow"] }));
+    sim.app().handle(request("shell", "home", Value::Null));
+    sim.app().handle(ask("ask"));
+    sim.run(1.0);
+    assert_eq!(sim.state()["view"], "home", "Home was open by the time it asked");
+    sim.app().handle(request("shell", "close", Value::Null));
+    sim.app().handle(ask("other"));
+    sim.run(1.0);
+    assert_eq!(sim.state()["view"], "activities", "and nothing was by the time this one did");
+}
+
 /// The list opens by itself, perhaps under a click that was on its way to something else.
 #[test]
 fn a_click_right_after_the_buttons_appear_answers_nothing() {
@@ -1131,6 +1155,85 @@ fn a_click_right_after_the_buttons_appear_answers_nothing() {
     sim.click(allow.x, allow.y);
     sim.run(0.1);
     assert_eq!(answer(&mut sim, "ask"), r#"{"ok":true,"data":{"answer":"Allow"}}"#);
+}
+
+/// Opened by hand, the list can put a button where the pill was, under the second click of two.
+#[test]
+fn a_click_right_after_the_list_was_opened_answers_nothing() {
+    let mut sim = island();
+    question(&mut sim, json!(["Allow", "Deny"]));
+    let allow = button(&mut sim, 0, 2, 2).center();
+    // nobody came, the list has closed, and the question has waited in the pill for a while
+    sim.run(20.0);
+    assert_eq!(sim.state()["view"], Value::Null);
+    sim.click_pill();
+    sim.run(0.3);
+    assert_eq!(sim.state()["view"], "activities");
+    sim.click(allow.x, allow.y);
+    sim.run(0.1);
+    assert_eq!(answer(&mut sim, "ask"), WAITING, "the buttons were up long ago, and in sight only just");
+    sim.run(0.2);
+    sim.click(allow.x, allow.y);
+    sim.run(0.1);
+    assert_eq!(answer(&mut sim, "ask"), r#"{"ok":true,"data":{"answer":"Allow"}}"#);
+}
+
+/// Answered, a question goes at once, and the next one's buttons come to where the click was.
+#[test]
+fn the_second_click_of_two_does_not_answer_the_question_that_moved_up() {
+    let mut sim = island();
+    for id in ["below", "above"] {
+        assert_eq!(call(&mut sim, "start", json!({ "id": id, "title": "Agent", "subtitle": "Delete the build folder?", "buttons": ["Allow", "Deny"] })), OK);
+        sim.run(1.0); // (the newer of two is the upper)
+    }
+    let allow = button(&mut sim, 0, 2, 2).center();
+    sim.click(allow.x, allow.y);
+    sim.run(0.1);
+    sim.click(allow.x, allow.y);
+    sim.run(0.1);
+    assert_eq!(answer(&mut sim, "above"), r#"{"ok":true,"data":{"answer":"Allow"}}"#);
+    assert_eq!(answer(&mut sim, "below"), WAITING, "its buttons have only just come to where the click was");
+    // and it is there that they are, once they stand
+    sim.run(1.5);
+    sim.click(allow.x, allow.y);
+    sim.run(0.1);
+    assert_eq!(answer(&mut sim, "below"), r#"{"ok":true,"data":{"answer":"Allow"}}"#);
+}
+
+/// The command that asked was killed, its question stays, and the next one asks under the same id.
+#[test]
+fn another_question_under_an_id_that_still_asks_is_a_new_question() {
+    let mut sim = island();
+    question(&mut sim, json!(["Allow", "Deny"]));
+    let allow = button(&mut sim, 0, 2, 2).center();
+    sim.run(20.0);
+    assert_eq!(sim.state()["view"], Value::Null);
+    // the same id and the same buttons, and another text: the list opens for it as for any new question
+    let other = |text: &str| json!({ "id": "ask", "title": "Agent", "subtitle": text, "buttons": ["Allow", "Deny"] });
+    assert_eq!(call(&mut sim, "start", other("Delete the source folder?")), OK);
+    sim.run(1.0);
+    assert_eq!(sim.state()["view"], "activities");
+    // In the open list the question changes around a button that stays where it is: a click
+    // that was on its way to "Allow" for what stood there is no answer to what stands there now.
+    let changes = [
+        ("start", other("Delete everything?")),
+        ("update", json!({ "id": "ask", "subtitle": "And the backups too?" })),
+        ("update", json!({ "id": "ask", "title": "Another agent" })),
+        ("update", json!({ "id": "ask", "buttons": ["Deny", "Allow"] })),
+    ];
+    for (cmd, args) in changes {
+        assert_eq!(call(&mut sim, cmd, args.clone()), OK);
+        sim.run(0.2);
+        sim.click(allow.x, allow.y);
+        sim.run(0.1);
+        assert_eq!(answer(&mut sim, "ask"), WAITING, "{cmd} {args}");
+        sim.run(0.3);
+    }
+    // what changes nothing of the question, and moves nothing, takes no click away
+    assert_eq!(call(&mut sim, "update", json!({ "id": "ask", "color": "mint" })), OK);
+    sim.click(allow.x, allow.y);
+    sim.run(0.1);
+    assert_eq!(answer(&mut sim, "ask"), r#"{"ok":true,"data":{"answer":"Deny"}}"#, "the button that stands there now");
 }
 
 #[test]
