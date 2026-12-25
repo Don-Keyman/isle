@@ -42,6 +42,16 @@ Get-FileHash Isle-<version>-windows-x64.zip -Algorithm SHA256
 
 Each release is built on GitHub from the tagged source; `.github/workflows/release.yml` is the whole recipe.
 
+With [Scoop](https://scoop.sh), the same download comes with two commands:
+
+```
+scoop bucket add isle https://github.com/Don-Keyman/isle
+scoop install isle
+```
+
+That puts `isle` on the `PATH` and Isle into the Start menu, under Scoop Apps. Quit Isle (`isle quit`) before
+`scoop update isle`.
+
 ### Building it yourself
 
 This takes a few minutes. You need git and [rustup](https://rustup.rs), and no Visual Studio. In PowerShell:

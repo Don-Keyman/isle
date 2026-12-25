@@ -130,6 +130,10 @@ A release is made on GitHub, never on a PC: programs built on a PC carry the nam
    `integrations/claude-code/.claude-plugin/plugin.json`: Claude Code offers an update when that number changes, and
    a test says when the two differ.
 2. When that is on `main`, tag it: `git tag v<version>`, then `git push origin v<version>`.
+3. When the release is out, name it in `bucket/isle.json`, which is what Scoop installs from: the version, where
+   it stands in `version`, `url` and `extract_dir`, and under `hash` the checksum from the release's
+   `SHA256SUMS.txt`. Scoop's own `checkver.ps1 -Update` writes the same. Until then Scoop goes on installing the
+   release before.
 
 `.github/workflows/release.yml` then tests and builds, checks that the tag is the version the programs carry, packs
 them with `tools/pack-release.ps1` and publishes the zip with its checksum. The text of the release is that version's

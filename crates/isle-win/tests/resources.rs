@@ -60,3 +60,16 @@ fn the_plugin_for_claude_code_has_this_version_too() {
     let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
     assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"), "see Releases in docs/DEVELOPING.md");
 }
+
+/// Scoop installs what `bucket/isle.json` names. It is written by hand after a release, in four places.
+#[test]
+fn the_scoop_manifest_names_one_release_throughout() {
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), r"\..\..\bucket\isle.json");
+    let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
+    let (version, download) = (manifest["version"].as_str().unwrap(), &manifest["architecture"]["64bit"]);
+    let folder = format!("Isle-{version}-windows-x64");
+    let url = format!("https://github.com/Don-Keyman/isle/releases/download/v{version}/{folder}.zip");
+    assert_eq!((download["url"].as_str(), manifest["extract_dir"].as_str()), (Some(&*url), Some(&*folder)));
+    let hash = download["hash"].as_str().unwrap();
+    assert!(hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()), "not a SHA-256: {hash}");
+}

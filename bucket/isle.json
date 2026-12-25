@@ -1,0 +1,36 @@
+{
+    "version": "0.3.1",
+    "description": "A Dynamic Island for Windows 11: a pill at the edge of the screen that shows what is going on.",
+    "homepage": "https://github.com/Don-Keyman/isle",
+    "license": "MIT",
+    "notes": [
+        "Start Isle from the Start menu: Scoop Apps > Isle.",
+        "Before 'scoop update isle', quit Isle: isle quit"
+    ],
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/Don-Keyman/isle/releases/download/v0.3.1/Isle-0.3.1-windows-x64.zip",
+            "hash": "6c50a087a6967061a0aa512e35cc3baeb9737cf47e8d8ef323d9c9409007a91c"
+        }
+    },
+    "extract_dir": "Isle-0.3.1-windows-x64",
+    "bin": "isle.exe",
+    "shortcuts": [
+        [
+            "isle-app.exe",
+            "Isle"
+        ]
+    ],
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/Don-Keyman/isle/releases/download/v$version/Isle-$version-windows-x64.zip",
+                "hash": {
+                    "url": "$baseurl/SHA256SUMS.txt"
+                }
+            }
+        },
+        "extract_dir": "Isle-$version-windows-x64"
+    }
+}

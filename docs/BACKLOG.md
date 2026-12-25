@@ -499,6 +499,10 @@ no hotkeys and never take the keyboard, so none of this could be seen there.
 - The Claude Code plugin with a person at the prompt of Claude Code's own terminal. It was run with `claude -p`
   and as a host that is asked for permissions over the SDK's stream (Claude Code 2.1.358), and installed from
   GitHub.
+- Installing with Scoop. `bucket/isle.json` was checked against Scoop's schema, against the way Scoop finds the
+  checksum in `SHA256SUMS.txt` and against the release it names; Scoop itself was not run. Scoop starts Isle
+  through its `current` folder, a junction: an island started through a junction saw the junction's path as its
+  own, so "Start with Windows" should hold across `scoop update`.
 - A real update of Isle while a script and a question wait. A test island was quit and started again by hand, with
   an activity, an `isle ask` and a request of the plugin on it, and all three went on.
 - Tab, Shift+Tab, Enter, Space and the arrows from a real keyboard, in a view that has it after a click or a hotkey.
