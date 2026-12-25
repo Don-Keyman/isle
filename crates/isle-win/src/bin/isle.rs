@@ -240,7 +240,12 @@ For testing (debug works only on test islands, those started with ISLE_PROFILE s
 
 #[cfg(windows)]
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // (`args()` panics on an argument that is not Unicode, as the name of a file can be)
+    let args: Result<Vec<String>, _> = std::env::args_os().skip(1).map(std::ffi::OsString::into_string).collect();
+    let Ok(args) = args else {
+        eprintln!("isle: an argument is not valid Unicode");
+        std::process::exit(2);
+    };
     std::process::exit(cli::run(&args));
 }
 

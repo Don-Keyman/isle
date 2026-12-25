@@ -240,6 +240,8 @@ pub(crate) struct Outbox {
     /// The earliest time it wants `tick` called.
     pub wake: Option<f64>,
     pub nav: Option<Nav>,
+    /// It only read something: what is drawn is as it was.
+    pub unchanged: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -258,6 +260,8 @@ pub struct Cx<'a> {
     pub config: &'a Config,
     /// Where to keep state that must outlive a restart. None in tests and the simulator.
     pub data_dir: Option<&'a Path>,
+    /// The login the island runs in (`Env::session`), for state that must not outlive that.
+    pub session: Option<&'a str>,
     /// The island is on screen: not hidden by a fullscreen app, the lock screen or the idle style.
     pub visible: bool,
     /// Home is open, so the module's tile, if it has one, is on screen.
@@ -329,6 +333,12 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// In `ipc`: says that the request only read something, so that the island does not draw
+    /// itself again for it. A program may ask several times a second.
+    pub fn unchanged(&mut self) {
+        self.out.unchanged = true;
+    }
+
     /// Opens the module's expanded view: `draw(key, Presentation::Expanded, ..)`.
     pub fn open(&mut self, key: &str) {
         self.out.nav = Some(Nav::Open(key.into()));
@@ -347,6 +357,7 @@ impl<'a> Cx<'a> {
             wall: self.wall,
             config: self.config,
             data_dir: self.data_dir,
+            session: self.session,
             visible: self.visible,
             home_open: self.home_open,
             any_view_open: self.any_view_open,
@@ -439,7 +450,7 @@ pub(crate) mod testing {
     /// the island then shows, use `Sim`.
     pub fn with_cx<R>(meta: &'static ModuleMeta, config: &Config, now: f64, wall: WallClock, f: impl FnOnce(&mut Cx) -> R) -> (R, Outbox) {
         let mut out = Outbox::default();
-        let mut cx = Cx { now, wall, config, data_dir: None, visible: true, home_open: false, any_view_open: false, view: None, meta, out: &mut out };
+        let mut cx = Cx { now, wall, config, data_dir: None, session: None, visible: true, home_open: false, any_view_open: false, view: None, meta, out: &mut out };
         let result = f(&mut cx);
         (result, out)
     }

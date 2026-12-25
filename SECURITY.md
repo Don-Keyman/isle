@@ -15,6 +15,8 @@ The `isle` command and scripts reach the island through a named pipe, `\\.\pipe\
 - It can put up to three buttons with texts of its own on an activity and learn which one you clicked. The island
   does nothing else with the click: what follows from it is up to that program. Nothing on the island says which
   program asks, and any program of your account can change a question that is up or collect its answer.
+  The plugin for Claude Code in `integrations/claude-code` is such a program: it hands your click to Claude Code as
+  the answer to a permission request. Its README says what that means for you.
 - It can also have the island save a picture of itself as a PNG in any place your account may write to; a file that is
   there is replaced. The picture shows what the island shows. With Home open that can include the start of what
   you copied last, or the name of what is playing.
@@ -33,12 +35,14 @@ The `isle` command and scripts reach the island through a named pipe, `\\.\pipe\
 | `%LOCALAPPDATA%\Isle\shelf.json` | The paths of the files on the shelf, not the files |
 | `%LOCALAPPDATA%\Isle\privacy-ignored.json` | Apps you told Privacy to ignore: name, path or package, and for what |
 | `%LOCALAPPDATA%\Isle\progress-muted.json` | Names of apps you marked as "Not progress" |
+| `%LOCALAPPDATA%\Isle\activities.json` | The live activities that run, as scripts posted them: ids, titles, texts and the labels of buttons. Each leaves the file when it ends |
 | `%LOCALAPPDATA%\Isle\isle.log`, `isle.log.1` | The log, up to about 1 MB each |
 
 A settings or state file that cannot be read is kept beside the new one as `.bad`. Nothing is encrypted. "Start with
 Windows" is a value named `Isle` under your account's `Run` key in the registry.
 
-Never written to disk by Isle itself: the clipboard history, notifications, what is playing, live activities, and the
+Never written to disk by Isle itself: the clipboard history, notifications, what is playing, the messages and
+endings of live activities, the answers you click, and the
 pictures of windows in App progress. They are in memory only. (A picture of the island, asked for over the pipe, shows
 what is on it.) Copies that a program marks as private are not taken into the history.
 

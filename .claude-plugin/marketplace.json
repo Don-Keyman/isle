@@ -1,0 +1,16 @@
+{
+  "name": "isle",
+  "owner": {
+    "name": "Isle contributors"
+  },
+  "metadata": {
+    "description": "Plugins that connect tools to Isle, the Dynamic Island for Windows 11."
+  },
+  "plugins": [
+    {
+      "name": "isle",
+      "source": "./integrations/claude-code",
+      "description": "Shows Claude Code on the Isle island for Windows: what it works on, its permission requests as questions you can answer with a click, and when it is done."
+    }
+  ]
+}

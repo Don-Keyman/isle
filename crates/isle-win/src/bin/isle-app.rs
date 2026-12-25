@@ -15,7 +15,8 @@ fn main() {
     use std::time::{Duration, Instant};
     use isle_win::{host, host::Host, provider::Sink, shell};
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // (not `args()`, which panics on an argument that is not Unicode, as a path can be)
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let flag = |name: &str| args.iter().any(|arg| arg == name);
 
     if flag("--panic-test") {

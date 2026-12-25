@@ -1,0 +1,11 @@
+{
+  "name": "isle",
+  "description": "Shows Claude Code on the Isle island for Windows: what it works on, its permission requests as questions you can answer with a click, and when it is done.",
+  "version": "0.3.1",
+  "author": {
+    "name": "Isle contributors"
+  },
+  "homepage": "https://github.com/Don-Keyman/isle",
+  "repository": "https://github.com/Don-Keyman/isle",
+  "license": "MIT"
+}

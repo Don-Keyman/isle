@@ -162,6 +162,10 @@ buttons, and the command waits for your click and prints the label of the button
 coding agent can act on your answer. [docs/LIVE-ACTIVITIES.md](docs/LIVE-ACTIVITIES.md) has the rest:
 progress from a script or from another program's output, and the pipe behind it all.
 
+For [Claude Code](https://claude.com/claude-code) there is a plugin that does this for you: what it works on,
+its permission requests as questions with Allow and Deny, and when it is done.
+[integrations/claude-code](integrations/claude-code/README.md) says how to install it.
+
 ## Shortcuts
 
 No shortcut is set at first. In Settings, on the Shortcuts page, click a row (or go to it with Tab and
@@ -182,7 +186,7 @@ These actions can have one, as long as their module is on:
 | Where | What |
 |---|---|
 | `%APPDATA%\Isle\config.json` | Your settings. Quit Isle before you edit this by hand. A file that cannot be read is set aside as `config.json.bad` and Isle starts with its defaults. Save it as UTF-8, with or without a byte order mark. |
-| `%LOCALAPPDATA%\Isle` | `timers.json` (timers and the stopwatch), `shelf.json` (the shelf), `privacy-ignored.json` (apps you told Privacy to ignore) and `progress-muted.json` (apps you marked as "Not progress"). One that cannot be read is set aside as `.bad` too. |
+| `%LOCALAPPDATA%\Isle` | `timers.json` (timers and the stopwatch), `shelf.json` (the shelf), `privacy-ignored.json` (apps you told Privacy to ignore), `progress-muted.json` (apps you marked as "Not progress") and `activities.json` (what scripts have on the island right now, with its texts). One that cannot be read is set aside as `.bad` too. |
 | `%LOCALAPPDATA%\Isle\isle.log` | The log. At 1 MB it moves to `isle.log.1` and a new one starts. With the environment variable `ISLE_LOG=debug` it says more. |
 
 The shelf stores where your files are, never the files themselves. Clearing the shelf deletes nothing.
@@ -215,9 +219,10 @@ under your account can use it as the `isle` command does: post activities, chang
 - The wheel over the pill switches activities. It does not change the volume.
 - Screen readers such as Narrator do not read the island. In a view the keyboard reaches every control
   but two: on the shelf, "show in folder" and "remove" appear only under the pointer.
-- Motion costs processor time: on a fast desktop PC with a 2560x1440 monitor, about 6% of one core while a lit
-  edge travels or the music bars move, and about 0.1% at rest. Two switches end it: "Bars move with the sound" under Media in
-  Settings, and "Reduce motion" on the General page.
+- Motion costs processor time: on a fast desktop PC with a 2560x1440 monitor, 3 to 4% of one core while a lit
+  edge travels, and about 0.1% at rest. The music bars move as often and should cost about as much; that was not
+  measured. Two switches end it: "Bars move with the sound" under Media in Settings, and "Reduce motion" on the
+  General page.
 
 **Progress and downloads**
 
@@ -233,7 +238,8 @@ under your account can use it as the `isle` command does: post activities, chang
   brings it back.
 - Some windows give no picture: minimized ones, those of apps run as administrator, and those that
   block screen capture, which come out black.
-- Live activities are not saved. They are gone when Isle quits.
+- Live activities that run come back when Isle starts again in the same Windows login, after an update say. After
+  a logout or a restart of Windows they are gone, and so are messages and the banners of endings.
 
 **Clipboard, notifications and shelf**
 

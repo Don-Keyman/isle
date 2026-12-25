@@ -99,6 +99,7 @@ impl Facts {
             wall: self.wall,
             config,
             data_dir: env.data_dir.as_deref(),
+            session: env.session.as_deref(),
             visible: self.visible,
             home_open: self.home_open,
             any_view_open: self.any_view_open,

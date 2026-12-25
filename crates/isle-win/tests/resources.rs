@@ -1,5 +1,5 @@
 //! The two programs carry what `build.rs` gives them: an icon, a name and the version.
-//! Reads the built files only, so it runs anywhere Windows does.
+//! Reads the built files and one file of the repository only, so it runs anywhere Windows does.
 #![cfg(windows)]
 
 use isle_win::util::apps::name_for_exe;
@@ -51,4 +51,12 @@ fn both_programs_have_an_icon_a_name_and_this_version() {
         assert_eq!(file_version(path), Some(version), "{path}");
         assert!(has_icon(path), "{path} has no icon");
     }
+}
+
+/// Claude Code offers the plugin's update when this number changes, so it goes with every release.
+#[test]
+fn the_plugin_for_claude_code_has_this_version_too() {
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), r"\..\..\integrations\claude-code\.claude-plugin\plugin.json");
+    let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
+    assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"), "see Releases in docs/DEVELOPING.md");
 }

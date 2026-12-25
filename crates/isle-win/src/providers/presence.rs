@@ -9,7 +9,7 @@ use crate::util::msg_thread::{MsgThread, WM_RELAY};
 use crate::util::strings::from_wide;
 use isle_core::sys::{PresenceState, SysEvent};
 use std::mem::size_of;
-use windows::core::{Owned, Result, PWSTR};
+use windows::core::{Owned, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL};
@@ -155,20 +155,7 @@ fn covers(w: RECT, monitor: RECT, maximized: bool) -> bool {
 
 /// The lock state when we start; later changes arrive as notifications.
 fn session_locked_now() -> bool {
-    let mut buffer = PWSTR::null();
-    let mut size = 0;
-    unsafe {
-        if let Err(e) = WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut buffer, &mut size) {
-            log::warn!("presence: {e}");
-            return false;
-        }
-        let info = buffer.0 as *const WTSINFOEXW;
-        let locked = size as usize >= size_of::<WTSINFOEXW>()
-            && (*info).Level == 1
-            && (*info).Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32;
-        WTSFreeMemory(buffer.0 as _);
-        locked
-    }
+    crate::util::session::info().is_some_and(|session| session.SessionFlags == WTS_SESSIONSTATE_LOCK as i32)
 }
 
 /// Sign-in and elevation prompts run on a desktop that ordinary processes may not open.

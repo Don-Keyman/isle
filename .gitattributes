@@ -1,0 +1,5 @@
+# Scripts keep the line endings that their interpreter needs, whatever Git is set to on the PC
+# that clones: bash on Linux and in WSL stops at a carriage return, and cmd.exe can miss a
+# label in a file that has none.
+*.sh  text eol=lf
+*.cmd text eol=crlf

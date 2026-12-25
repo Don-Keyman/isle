@@ -126,7 +126,9 @@ needs Python. `ISLE_ROOT` overrides the folder, which is otherwise the one above
 A release is made on GitHub, never on a PC: programs built on a PC carry the names of its folders.
 
 1. Set the version in `Cargo.toml` (`[workspace.package]`), build once so that `Cargo.lock` follows, and give the
-   version its part in `CHANGELOG.md`.
+   version its part in `CHANGELOG.md`. The plugin for Claude Code takes the same version, in
+   `integrations/claude-code/.claude-plugin/plugin.json`: Claude Code offers an update when that number changes, and
+   a test says when the two differ.
 2. When that is on `main`, tag it: `git tag v<version>`, then `git push origin v<version>`.
 
 `.github/workflows/release.yml` then tests and builds, checks that the tag is the version the programs carry, packs

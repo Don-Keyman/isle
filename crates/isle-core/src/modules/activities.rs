@@ -15,16 +15,22 @@
 //! An activity can ask something: `buttons` puts up to three under it in the open view, and
 //! the label of the one that is clicked waits here until `answer` collects it. No request
 //! is held open for that. Each is answered at once, and whoever asked asks again.
+//!
+//! What runs is kept in `activities.json`, so that an island that starts again (an update
+//! does that) shows it as before: the script that posted it goes on and knows nothing of the
+//! restart. Only within one login (`Cx::session`): after another, no script is left to end
+//! what it began. Endings, messages and answers that nobody has collected are not kept.
 
 pub(super) mod kit;
 mod scenarios;
 #[cfg(test)]
 mod tests;
 
+use super::state::StateFile;
 use super::{Activity, Cx, Module, ModuleMeta, Presentation};
 use crate::color::Color;
 use crate::geom::{size, vec2, Rect, Size};
-use crate::gfx::{Align, Gfx, Icon};
+use crate::gfx::{Align, Gfx, Icon, TextStyle};
 use crate::ipc::Response;
 use crate::sim::Sim;
 use crate::ui::{Ui, THEME};
@@ -59,6 +65,9 @@ const TEXT_MAX: usize = 1024;
 /// (a command line that is killed never sends `end`), so there has to be an end to them.
 const ID_MAX: usize = 64;
 const RUNNING_MAX: usize = 64;
+/// A new percentage or text is in the file within this many seconds: a script may say one
+/// many times a second.
+const KEEP_EVERY: f64 = 1.0;
 /// The most an error text repeats of a value that a request holds: as much as an id can
 /// be long, so that an id that exists is never cut.
 const ECHO: usize = ID_MAX;
@@ -77,6 +86,8 @@ const BAR_BAND: f32 = 14.0;
 const BUTTONS_MAX: usize = 3;
 const LABEL_MAX: usize = 20;
 const BUTTONS_TOP: f32 = 8.0;
+/// In the place of buttons that are for a question shown whole, where the island had to cut it.
+const CUT_NOTE: &str = "Cut short here: answer it where it was asked.";
 const BUTTON: f32 = 36.0;
 const BUTTON_GAP: f32 = 8.0;
 /// A click on a button counts once the question has stood where it is, saying what it says,
@@ -132,8 +143,14 @@ struct Item {
     eta: Option<(f64, f64)>,
     priority: u8,
     started: f64,
+    /// When that was on the wall clock, in Unix seconds, for the file: the clock of `started`
+    /// begins with the island.
+    born: f64,
     /// What it asks: the labels of its buttons. Empty: it asks nothing.
     buttons: Vec<String>,
+    /// Asked with `buttons_if_whole`: the buttons are there only while the title and the text
+    /// under it are shown whole.
+    whole: bool,
     /// When what it asks was put up: its buttons, or with `start` another question under them.
     asked: f64,
     /// It has ended, or it is a message.
@@ -154,7 +171,9 @@ impl Item {
             eta: None,
             priority: 50,
             started: now,
+            born: 0.0,
             buttons: Vec::new(),
+            whole: false,
             asked: now,
             over: None,
         }
@@ -274,9 +293,18 @@ impl Item {
             }
             None => head,
         };
-        ui.label(Rect { w: (head.w - 6.0).max(0.0), ..head }, &self.title, &THEME.primary(THEME.body));
+        // Wider than its place, so the label cuts it. (Without a font nothing is shown at all.)
+        let cut = |ui: &mut Ui, text: &str, style: &TextStyle, room: f32| {
+            let width = ui.measure(text, style).w;
+            width > room || width <= 0.0
+        };
+        let (title, style) = (Rect { w: (head.w - 6.0).max(0.0), ..head }, THEME.primary(THEME.body));
+        let mut in_part = self.whole && cut(ui, &self.title, &style, title.w);
+        ui.label(title, &self.title, &style);
         if !self.detail.is_empty() {
-            ui.label(line(LINE), &self.detail, &small);
+            let place = line(LINE);
+            in_part |= self.whole && cut(ui, &self.detail, &small, place.w);
+            ui.label(place, &self.detail, &small);
         }
         if self.progress.is_some() || self.indeterminate {
             let band = line(BAR_BAND);
@@ -291,7 +319,10 @@ impl Item {
         ui.wake_in(self.next_second(now));
         let mut act = None;
         // what it asks: the answers side by side, each as wide as the others
-        if !self.buttons.is_empty() {
+        if !self.buttons.is_empty() && in_part {
+            // No answer is taken to a question that is not all there to read.
+            ui.label(line(BUTTONS_TOP + BUTTON).split_top(BUTTONS_TOP).1, CUT_NOTE, &small);
+        } else if !self.buttons.is_empty() {
             let row = line(BUTTONS_TOP + BUTTON).split_top(BUTTONS_TOP).1;
             let width = (row.w - BUTTON_GAP * (self.buttons.len() - 1) as f32) / self.buttons.len() as f32;
             let place = (row.x.to_bits(), row.y.to_bits());
@@ -366,16 +397,15 @@ fn required<'a>(args: &'a Value, name: &str) -> Result<&'a str, String> {
 }
 
 /// The labels of the buttons, trimmed: a list of `least` to three texts of 1 to 20
-/// characters each. Labels are people's own words, so the refusal repeats none of them.
-fn buttons(args: &Value, least: usize) -> Result<Option<Vec<String>>, String> {
-    let Some(value) = given(args, "buttons") else { return Ok(None) };
+/// characters each, under `name`. Labels are people's own words, so the refusal repeats none of them.
+fn buttons(args: &Value, name: &str, least: usize) -> Result<Option<Vec<String>>, String> {
+    let Some(value) = given(args, name) else { return Ok(None) };
     let label = |label: &Value| Some(label.as_str()?.trim().to_string()).filter(|label| (1..=LABEL_MAX).contains(&label.chars().count()));
     let labels = value.as_array().and_then(|list| list.iter().map(label).collect::<Option<Vec<_>>>());
     let labels = labels.filter(|labels| (least..=BUTTONS_MAX).contains(&labels.len()));
-    labels.map(Some).ok_or_else(|| "bad buttons: not a list of one to three short texts".into())
+    labels.map(Some).ok_or_else(|| format!("bad {name}: not a list of one to three short texts"))
 }
 
-#[derive(Default)]
 struct Activities {
     items: Vec<Item>,
     /// Counts endings and messages, for their keys.
@@ -383,9 +413,92 @@ struct Activities {
     /// The buttons that were clicked and not asked about yet, the oldest first: the id of
     /// the activity and the label. There are never more than activities can run.
     answers: Vec<(String, String)>,
+    /// What `activities.json` holds, and when it was last written.
+    kept: Vec<Value>,
+    kept_at: f64,
+    file: StateFile,
+}
+
+impl Default for Activities {
+    fn default() -> Activities {
+        let file = StateFile::new("activities.json");
+        Activities { items: Vec::new(), serial: 0, answers: Vec::new(), kept: Vec::new(), kept_at: f64::NEG_INFINITY, file }
+    }
 }
 
 impl Activities {
+    /// What runs, each as the `start` that would post it again, with the login it runs in and
+    /// its times on the wall clock.
+    fn running_as_posted(&self, session: &str) -> Vec<Value> {
+        let entry = |item: &Item| {
+            let byte = |part: f32| (part * 255.0).round() as u8;
+            json!({
+                "session": session,
+                "id": item.id,
+                "title": item.title,
+                "subtitle": item.detail,
+                "icon": item.icon.name(),
+                "color": item.color.map(|color| format!("#{:02x}{:02x}{:02x}", byte(color.r), byte(color.g), byte(color.b))),
+                "progress": item.progress,
+                "indeterminate": item.indeterminate,
+                "priority": item.priority,
+                // (`start` takes no empty list)
+                "buttons": Some(&item.buttons).filter(|buttons| !buttons.is_empty() && !item.whole),
+                "buttons_if_whole": Some(&item.buttons).filter(|buttons| !buttons.is_empty() && item.whole),
+                "started": item.born,
+                "ends": item.eta.map(|(seconds, said)| item.born + (said - item.started) + seconds),
+            })
+        };
+        self.items.iter().filter(|item| item.over.is_none()).map(entry).collect()
+    }
+
+    /// Brings the file in line with what runs. At once when an activity has come or gone, has
+    /// other buttons or asks something else, so that a restart costs none of that; within
+    /// `KEEP_EVERY` seconds when one only says something new. To be called after every
+    /// change, as `advance` is.
+    fn keep(&mut self, cx: &mut Cx) {
+        let Some(session) = cx.session else { return };
+        let kept = self.running_as_posted(session);
+        if kept == self.kept {
+            return;
+        }
+        // (with a question its texts: a click after a restart has to be a click on what was asked last)
+        let which = |kept: &[Value]| {
+            let one = |entry: &Value| {
+                let asks = [&entry["buttons"], &entry["buttons_if_whole"]].map(Value::clone);
+                let texts = asks.iter().any(|labels| !labels.is_null()).then(|| [&entry["title"], &entry["subtitle"]].map(Value::clone));
+                (entry["id"].clone(), asks, texts)
+            };
+            kept.iter().map(one).collect::<Vec<_>>()
+        };
+        if which(&kept) == which(&self.kept) && cx.now < self.kept_at + KEEP_EVERY {
+            return cx.wake_at(self.kept_at + KEEP_EVERY);
+        }
+        self.file.save(cx.data_dir, &kept);
+        (self.kept, self.kept_at) = (kept, cx.now);
+    }
+
+    /// Puts back what ran when the island before this one quit, if that was in this login.
+    /// Each entry is read as a `start` request is, so a file that somebody wrote by hand can
+    /// do no more than a request can. A question comes back without opening the view: it
+    /// is not new.
+    fn load(&mut self, cx: &mut Cx) {
+        let Some(session) = cx.session else { return };
+        self.kept = self.file.load(cx.data_dir);
+        let (now, wall) = (cx.now, cx.wall.unix_secs);
+        for kept in self.kept.clone() {
+            if kept["session"] != session || self.change(&kept, cx, true, false).is_err() {
+                continue;
+            }
+            let Some(item) = kept["id"].as_str().and_then(|id| self.running(id)).map(|at| &mut self.items[at]) else { continue };
+            // Its times, from the wall clock. (One that was set back in between makes nothing younger than now.)
+            let time = |name: &str| kept[name].as_f64().filter(|time| time.is_finite());
+            item.born = time("started").unwrap_or(wall).min(wall);
+            item.started = now - (wall - item.born);
+            item.eta = time("ends").map(|ends| (ends - wall, now)).filter(|(left, _)| *left > 0.0);
+        }
+    }
+
     fn running(&self, id: &str) -> Option<usize> {
         self.items.iter().position(|item| item.over.is_none() && item.id == id)
     }
@@ -426,8 +539,8 @@ impl Activities {
     }
 
     /// `start` and `update`: changes the running activity `args` names. `start` makes it if
-    /// it is not there.
-    fn change(&mut self, args: &Value, cx: &mut Cx, start: bool) -> Result<(), String> {
+    /// it is not there. `show`: a question that is new opens the view.
+    fn change(&mut self, args: &Value, cx: &mut Cx, start: bool, show: bool) -> Result<(), String> {
         let id = required(args, "id")?;
         if start {
             if id.chars().count() > ID_MAX {
@@ -440,15 +553,17 @@ impl Activities {
             Some(at) => self.items[at].clone(),
             None if !start => return Err(unknown(id)),
             None if self.items.iter().filter(|item| item.over.is_none()).count() >= RUNNING_MAX => return Err("too many activities".into()),
-            None => Item::new(format!("run:{id}"), id, cx.now),
+            None => Item { born: cx.wall.unix_secs, ..Item::new(format!("run:{id}"), id, cx.now) },
         };
         // (what it asks, if it asks: the title, the text under it and the buttons)
         let question = |item: &Item| (!item.buttons.is_empty()).then(|| (item.title.clone(), item.detail.clone(), item.buttons.clone()));
         let before = question(&item);
         item.apply(args, cx.now)?; // on a copy: a request that is refused changes nothing
         // (`update` may take the buttons away with an empty list; `start` has none to take)
-        if let Some(buttons) = buttons(args, start as usize)? {
-            item.buttons = buttons;
+        for (name, whole) in [("buttons", false), ("buttons_if_whole", true)] {
+            if let Some(buttons) = buttons(args, name, start as usize)? {
+                (item.buttons, item.whole) = (buttons, whole);
+            }
         }
         let asks = question(&item);
         // New: it asked nothing before, or `start` puts another question under an id that
@@ -457,7 +572,7 @@ impl Activities {
             item.asked = cx.now;
             // A question that is new opens the view, where its buttons are, so that it is seen.
             // Not over a view that is open, whoever's it is: what the user has open is not taken away.
-            if !cx.any_view_open {
+            if show && !cx.any_view_open {
                 cx.open(&item.key);
             }
         }
@@ -567,6 +682,7 @@ impl Activities {
                 self.answers.remove(0);
             }
         }
+        self.keep(&mut ui.cx);
     }
 }
 
@@ -605,12 +721,19 @@ impl Module for Activities {
         let now = cx.now;
         let done = |result: Result<(), String>| result.map_or_else(Response::err, |()| Response::ok());
         let answer = match cmd {
-            "start" => done(self.change(args, cx, true)),
-            "update" => done(self.change(args, cx, false)),
+            "start" => done(self.change(args, cx, true, true)),
+            "update" => done(self.change(args, cx, false, true)),
             "end" => done(self.end(args, now)),
             "notify" => done(self.notify(args, now)),
-            "answer" => self.answer(args).map_or_else(Response::err, Response::data),
-            "list" => Response::data(json!({ "activities": self.list(now) })),
+            // These two only read, and `isle ask` looks for its answer four times a second. (What
+            // `advance` puts away below had its time, and the tick that is due for that draws it.)
+            "answer" | "list" => {
+                cx.unchanged();
+                match cmd {
+                    "answer" => self.answer(args).map_or_else(Response::err, Response::data),
+                    _ => Response::data(json!({ "activities": self.list(now) })),
+                }
+            }
             "clear" => {
                 self.items.clear();
                 self.answers.clear();
@@ -619,11 +742,24 @@ impl Module for Activities {
             _ => return None,
         };
         self.advance(cx);
+        self.keep(cx);
         Some(answer)
+    }
+
+    fn start(&mut self, cx: &mut Cx) {
+        self.load(cx);
+        self.keep(cx); // (what was not put back is not in the file any longer either)
+    }
+
+    /// Switched off: nothing of it stays, in the file either.
+    fn stop(&mut self, cx: &mut Cx) {
+        self.items.clear();
+        self.keep(cx);
     }
 
     fn tick(&mut self, cx: &mut Cx) {
         self.advance(cx);
+        self.keep(cx);
     }
 
     /// A click on an activity opens the view (the island does that). A click on the banner

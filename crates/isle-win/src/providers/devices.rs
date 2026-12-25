@@ -88,7 +88,10 @@ pub fn start(sink: Sink) -> Result<Box<dyn Provider>> {
         .spawn(move || window_thread(window_tx, ready_tx))?;
     let hwnd = ready_rx.recv().unwrap_or_else(|_| Err(Error::from_thread()))?;
     let bt_tx = tx.clone();
-    let worker = Worker::spawn("devices", sink, move |sink| run(&sink, rx, bt_tx))?;
+    let worker = Worker::spawn("devices", sink, move |sink| run(&sink, rx, bt_tx)).inspect_err(|_| {
+        // (the window's thread would stay for good, and the host tries the provider again every 30 seconds)
+        let _ = unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    })?;
     Ok(Box::new(Devices { tx, hwnd, window, worker }))
 }
 

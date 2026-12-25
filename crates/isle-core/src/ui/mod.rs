@@ -629,6 +629,7 @@ pub(crate) mod testing {
                 wall,
                 config: &self.config,
                 data_dir: None,
+                session: None,
                 visible: true,
                 home_open: false,
                 any_view_open: false,

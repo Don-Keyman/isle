@@ -80,13 +80,17 @@ pub struct Env {
     pub config_path: Option<PathBuf>,
     /// Writable directory for state that outlives a run. None = in-memory only.
     pub data_dir: Option<PathBuf>,
+    /// A name for this login that no other login has. What scripts posted is kept for the
+    /// island that starts next in the same login, and for none after it: the scripts end
+    /// with theirs. None = it is not kept.
+    pub session: Option<String>,
     /// The current wall-clock time (clock, timers). Default: `system_wall`.
     pub wall: fn() -> WallClock,
 }
 
 impl Default for Env {
     fn default() -> Self {
-        Env { config_path: None, data_dir: None, wall: system_wall }
+        Env { config_path: None, data_dir: None, session: None, wall: system_wall }
     }
 }
 

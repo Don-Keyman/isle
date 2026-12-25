@@ -2,6 +2,27 @@
 
 What changed for the people who use Isle, newest first.
 
+## 0.3.1
+
+- **Claude Code on the island.** A plugin shows what Claude Code is working on, puts its permission requests on
+  the island as questions with Allow and Deny, and says when it is done. Install it with
+  `claude plugin marketplace add Don-Keyman/isle` and `claude plugin install isle@isle`;
+  `integrations/claude-code/README.md` has the rest.
+- **Buttons that are only there under a question shown whole.** Over the pipe, `buttons_if_whole` takes the
+  place of `buttons`: where the island has to cut the title or the text, it shows a note and no button, so
+  that nobody answers what they could not read. The plugin asks this way.
+- **What runs comes back after a restart.** Activities and questions that scripts posted are back when Isle
+  starts again in the same Windows login, after an update say, with their clocks going on. `isle ask` waits up
+  to 30 seconds for Isle to come back instead of ending at once. For this, Isle now keeps the running
+  activities, with their texts, in `activities.json` in its data folder until they end.
+- **Fixed:** `isle` and `isle-app` ended with a Rust error on an argument that is not valid Unicode.
+- **Fixed:** while `isle ask` waited for a click, the island drew itself again four times a second.
+- **Fixed:** the README in the download pointed at files the download does not have. Its links now lead to
+  this version on GitHub.
+- **Fixed:** if the Devices part of Isle could not start its second thread, the first stayed behind, once more
+  with every new try.
+- Scripts in the repository keep the line endings they need on every PC that clones it.
+
 ## 0.3.0
 
 The first version with a download.

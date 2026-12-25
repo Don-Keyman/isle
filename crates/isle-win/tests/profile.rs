@@ -70,7 +70,9 @@ fn windows_cache(path: &Path, user: &Path) -> bool {
 
 impl Island {
     fn start(profile: PathBuf) -> Island {
-        let process = program(env!("CARGO_BIN_EXE_isle-app"), &profile, &["--headless"]).spawn().unwrap();
+        // (with an argument that is not Unicode, as a path can be: that is no reason not to start)
+        let odd: std::ffi::OsString = std::os::windows::ffi::OsStringExt::from_wide(&[0xD800]);
+        let process = program(env!("CARGO_BIN_EXE_isle-app"), &profile, &["--headless"]).arg(odd).spawn().unwrap();
         let island = Island { process, profile };
         wait_for("the first ping", || isle(&island.profile, &["ping"]).0 == 0);
         island
@@ -121,4 +123,28 @@ fn two_profiles_run_side_by_side_and_touch_nothing_of_the_users() {
     let mut left = everything(&user);
     left.retain(|path| !windows_cache(path, &user));
     assert!(left.is_empty(), "written among the user's files: {left:?}");
+}
+
+#[test]
+fn what_a_script_posted_is_back_when_the_island_starts_again() {
+    let root = std::env::var_os("ISLE_TEST_DIR").unwrap_or(env!("CARGO_TARGET_TMPDIR").into());
+    let root = PathBuf::from(root).join("again");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("user")).unwrap();
+    let profile = root.join("p");
+
+    let mut first = Island::start(profile.clone());
+    let posted = r#"{"id":"backup","title":"Backing up","progress":0.4}"#;
+    assert_eq!(isle(&profile, &["call", "activities", "start", posted]).0, 0);
+    assert!(profile.join("data").join("activities.json").exists(), "kept for the island that starts next");
+    assert_eq!(isle(&profile, &["quit"]).0, 0);
+    wait_for("the first quitting", || first.process.try_wait().unwrap().is_some());
+
+    let mut second = Island::start(profile.clone());
+    let (code, list) = isle(&profile, &["call", "activities", "list"]);
+    assert!(code == 0 && list.contains(r#""id":"backup""#) && list.contains(r#""progress":0.4"#), "{code} {list}");
+    // and the script goes on as if nothing had been
+    assert_eq!(isle(&profile, &["call", "activities", "end", r#"{"id":"backup"}"#]).0, 0);
+    assert_eq!(isle(&profile, &["quit"]).0, 0);
+    wait_for("the second quitting", || second.process.try_wait().unwrap().is_some());
 }

@@ -14,8 +14,21 @@ $name = "Isle-$version-windows-x64"
 $dir = "out\$name"
 if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
 New-Item -ItemType Directory -Force "$dir\licenses" | Out-Null
-Copy-Item target\release\isle-app.exe, target\release\isle.exe, README.md, LICENSE, CHANGELOG.md $dir
+Copy-Item target\release\isle-app.exe, target\release\isle.exe, LICENSE, CHANGELOG.md $dir
 Copy-Item assets\icons\LICENSE "$dir\licenses\lucide-icons-LICENSE"
+
+# README.md points at files of the repository that the download does not hold (the guides, the
+# pictures). In the download's copy those links go to this version's files on GitHub.
+$repo = if ($env:GITHUB_REPOSITORY) { "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" } else { (git config --get remote.origin.url) -replace '\.git$' }
+$readme = [regex]::Replace((Get-Content README.md -Raw -Encoding UTF8), '(!?)\[([^\]]*)\]\(([^)#:\s]+)(#[^)]*)?\)', {
+    param($link)
+    $picture, $text, $path, $part = $link.Groups[1..4].Value
+    if (Test-Path (Join-Path $dir $path)) { return $link.Value }
+    if (-not (Test-Path $path)) { throw "README.md links to $path, which is not there" }
+    $kind = if ($picture) { 'raw' } else { 'blob' }
+    "$picture[$text]($repo/$kind/v$version/$($path -replace '\\', '/')$part)"
+})
+[IO.File]::WriteAllText("$PWD\$dir\README.md", $readme)
 
 # The license texts of the crates in the programs, from the crates' own packages. (README.md
 # lists them by license; a package without a text of its own is named only there.)

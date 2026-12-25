@@ -1,6 +1,6 @@
-# Isle 0.3.0: open items
+# Isle 0.3.1: open items
 
-What is known to be wrong, missing or unproven in 0.3.0. It was found by reading the code; an item marked as
+What is known to be wrong, missing or unproven in 0.3.1. It was found by reading the code; an item marked as
 measured or seen says so.
 
 `core/` stands for `crates/isle-core/src/`, `win/` for `crates/isle-win/src/`. Line numbers are close and not exact:
@@ -19,10 +19,11 @@ only the ones that matter most are repeated here.
 - **Announcements are used up while nobody can see them.** A banner's time runs while a fullscreen app or the
   lock screen covers the island, or while a view is open. The ending of a script (also a failed one), a network
   or device notice and the end of a timer can pass unseen; a timer still plays its sound and stays listed as
-  done. Expiry looks only at the clock: `core/shell/arbiter.rs:42`, `core/modules/activities.rs:403-426`.
+  done. Expiry looks only at the clock: `core/shell/arbiter.rs:42`, `core/modules/activities.rs:516-539`.
   README and the guide say so. For notifications see their own item under Clipboard, notifications, shelf.
-- **The lit edge that travels costs about 6% of one core** for as long as work of unknown length has the pill
-  (measured: 5.9% at 60 pictures a second on the reference PC). `core/shell/mod.rs:1084-1094`,
+- **The lit edge that travels costs 3 to 4% of one core** for as long as work of unknown length has the pill
+  (measured on a test island over 20 seconds each: 2.5%, 3.9% and 2.9% in three runs of the 0.3.0 and 0.3.1
+  programs; an older note here said 5.9%, which none of them reached). `core/shell/mod.rs:1084-1094`,
   `core/gfx/glass.rs:401-546`. Left alone on purpose for this release, because the cut touches the whole render
   path. Where the time goes: about 84% of the pill's pixels get the full shading in every picture. The shadow
   picture carries the edge's glow, so both windows have to be presented while the edge travels. Ways to save:
@@ -36,10 +37,10 @@ only the ones that matter most are repeated here.
   animation, and with it everything else the island does. `core/config.rs:304-326`. Cure: hand the text to a
   helper thread; the newest wins and `quit` waits for it.
 - **A tile that panics can cut off the rest of Home for one frame**, because a clip it pushed stays in force
-  until the surrounding layer ends. `core/shell/host.rs:216-223`, `core/ui/mod.rs:463-467`. Cure: restore the
+  until the surrounding layer ends. `core/shell/host.rs:217-224`, `core/ui/mod.rs:463-467`. Cure: restore the
   clip depth after the guarded call.
 - **Not every call into a module is guarded against a panic.** `new()` (`core/shell/mod.rs:291, 416, 452`) and
-  `tile()` and `hotkeys()` as asked by Home and Settings (`core/shell/host.rs:164-173`) and by the hotkey sync
+  `tile()` and `hotkeys()` as asked by Home and Settings (`core/shell/host.rs:165-174`) and by the hotkey sync
   (`core/shell/mod.rs:521`) are not. A panic there ends the island. All of them return constants or
   near-constants today. Leaving `new()` unguarded was accepted.
 - **Text drawing after a caught panic was never examined.** If a module panics inside a text call, the text
@@ -120,25 +121,48 @@ only the ones that matter most are repeated here.
 
 ### Scripts, app progress and downloads
 
+- **The Claude Code plugin puts buttons only under a request of one short line in letters, digits and signs of
+  the English keyboard.** The island shows one line under a title, and Allow under a command that is not shown
+  whole would be an answer to something unread. A longer command, one of several lines, one with an umlaut or
+  any other character beyond those, one that is to run in the background or outside the sandbox, and a tool
+  that wants more than a yes or no get a message and wait in Claude Code. Way on: a question whose text runs
+  over several lines, and a list of the characters that the island is sure to show as they are.
+  `integrations/claude-code/hooks/isle-hook.ps1` (`$fits`, `$seen`, `$plain`).
+- **`isle ask` cannot ask for `buttons_if_whole`**, the buttons that are only there under a question shown
+  whole. Only a request over the pipe can. `win/cli/question.rs`.
+- **Whether a question is shown whole is measured across, not down.** With many activities the list scrolls, and
+  buttons can be on screen while the title of their question is above the edge. `core/modules/activities.rs`
+  (`draw_block`).
+- **The plugin learns that a request was answered in Claude Code from a line that Claude Code's documentation does
+  not describe**: `"type":"call-started"` in the session's file. If a later Claude Code writes it differently, a
+  question that was answered elsewhere stays on the island until the turn ends, and a click on it does nothing.
+  Seen with Claude Code 2.1.358. The same file (`shortcut:`).
+- **An event of Claude Code that falls into a restart of Isle is lost.** The script gives an island 0.3 seconds
+  to answer when a prompt is sent or a turn ends. In the seconds of a restart the "Claude Code" activity that
+  comes back can so outlive its turn, until the session's next prompt or the cross in the list. A request that
+  waits for an answer is not affected: it waits 30 seconds for the island.
+- **What runs now outlives a restart, also what nobody will ever end.** An activity whose script was killed used
+  to go with the next restart of Isle; now it is back until the cross in the list, `isle activity clear`, or the
+  next login. `core/modules/activities.rs` (`load`).
 - **A failure can wait behind long messages.** Announcements take strict turns, so one `isle notify --seconds 60`
-  holds back a failed build for a minute unless it is clicked away. `core/modules/activities.rs:407-411`.
+  holds back a failed build for a minute unless it is clicked away. `core/modules/activities.rs:520-524`.
   Accepted when the rule "one after another" was chosen.
 - **Waiting failures have no limit.** A script that fails every second builds a queue that goes on for as long as
-  it takes to show them all, four seconds each, and grows in memory. `core/modules/activities.rs:413-422`. Way
+  it takes to show them all, four seconds each, and grows in memory. `core/modules/activities.rs:526-535`. Way
   out: `isle activity clear`. Accepted with the rule "a failure is never dropped".
 - **An activity whose script was killed stays until someone dismisses it**, and starting its id again keeps the
-  old progress, subtitle and running time. `core/modules/activities.rs:438-471`. It also happens by itself when
+  old progress, subtitle and running time. `core/modules/activities.rs:551-586`. It also happens by itself when
   a process id comes round again, since `isle run` and `isle pipe` use it as the id. The guide says so and gives
   the cure (`end --cancel` first).
 - **A question can be answered only in the open list.** Nothing drawn in the pill or in a banner can be clicked,
-  so the buttons are in the list alone (`core/modules/activities.rs:293-304`). The list opens by itself once,
+  so the buttons are in the list alone (`core/modules/activities.rs:321-335`). The list opens by itself once,
   without the keyboard, and closes after 8 seconds if the pointer does not come: keys answer only in a list that
   was opened by hand. After that nothing calls the user back: the question is one pill among others, behind
   whatever has a higher priority, and a second question that arrives while the list is open gets only what is
   left of that time. Way on: buttons in the banner, once a banner can take a click.
 - **A click on a question can reach nobody.** When the program that asked was killed, its question stays, and
   the label of the click waits until `clear`, the next start of that id, or 64 newer answers
-  (`core/modules/activities.rs:561-568`). Nothing on the island says that nobody is listening. The guide says so.
+  (`core/modules/activities.rs:676-683`). Nothing on the island says that nobody is listening. The guide says so.
 - **The list of finished downloads opens only while another download is running.** The "Downloaded" banner is the
   way to the file for 5 seconds; after that there is none until the next download.
   `core/modules/downloads.rs:238-251`. Cure in the same style as App progress: a tile on Home.
@@ -157,7 +181,7 @@ only the ones that matter most are repeated here.
 - **Layout debts.** The kit has its own copy of the island's numbers for the traveling segment and of the widest
   banner, 440 (`core/modules/activities/kit.rs:22-29`, `core/shell/mod.rs:52-55, 1028`): change one and the bubble
   no longer moves like the edge. The icon for a message in the open list can never be drawn, since messages are
-  not in the list (`core/modules/activities.rs:259`, `ranked`). The activities, downloads and progress views
+  not in the list (`core/modules/activities.rs:278`, `ranked`). The activities, downloads and progress views
   repeat the same scroll preamble, and their tests the same helpers.
 
 ### Media and sound
@@ -257,7 +281,7 @@ only the ones that matter most are repeated here.
 - **Full-screen overlays hide the island.** The snipping tool and the Game Bar come to the front and cover the monitor,
   which looks like a fullscreen app. `win/providers/presence.rs:127-156`. Which overlays do it was not listed.
 - **With a taskbar that hides itself, a maximized window without a normal title bar counts as fullscreen**, and the
-  island goes. `win/providers/presence.rs:144-145, 158-166`.
+  island goes. `win/providers/presence.rs:144-145`.
 - **A fullscreen Store app may be missed**, if its frame window belongs to Explorer or is reported as hidden.
   `win/providers/presence.rs:134-138, 151-156`. Not settled: run one, and read `isle probe presence`.
 - **A taskbar that hides itself may be looked for on the wrong monitor.** Slid out of sight it lies almost wholly
@@ -288,7 +312,7 @@ only the ones that matter most are repeated here.
 - **A slow writer can lose its connection in the middle of a line** when all 64 places are taken: it counts as silent
   until its newline has arrived. The file's header claims the opposite. `win/host/pipe.rs:4-7, 373-381`.
 - **A provider that dies at every start fills the log**: three lines every 30 seconds, for as long as Isle runs.
-  `win/host/mod.rs:279-283, 295`, and the provider's own reason. Cure: say it once per streak.
+  `win/host/mod.rs:281-285, 297`, and the provider's own reason. Cure: say it once per streak.
 - **Every movement of a drag over the island copies the whole list of paths.** `win/host/dnd.rs:155`. Noticeable
   only with thousands of files.
 - **Test islands** (`ISLE_PROFILE`). They ask the real mouse for its battery, and several at once can make one time out
@@ -301,11 +325,11 @@ only the ones that matter most are repeated here.
   `win/shell/mod.rs:984-988`). The branch for a core that does not agree to quit (`win/shell/mod.rs:513-516`). A
   write on the pipe that is cancelled halfway (`win/host/pipe.rs:211-226`). The refusal of a drag with the button up
   was never seen failing without its guard, and "This PC" may be refused only because the test's data object
-  never carries files (`win/host/dnd.rs`, last tests). The two cache-file patterns in `crates/isle-win/tests/profile.rs:66-77`
+  never carries files (`win/host/dnd.rs`, last tests). The two cache-file patterns in `crates/isle-win/tests/profile.rs:66-79`
   accept a little more than the comment says.
 - **Layout.** `win/shell/mod.rs` has 1,278 lines and holds the steps of the test harness; the exit watchdog is switched
-  off by `if !cfg!(test)` (`win/host/mod.rs:357`); `Host` does not stop the pipe and tray threads, which end with the
-  process (`win/host/mod.rs:412-416`).
+  off by `if !cfg!(test)` (`win/host/mod.rs:359`); `Host` does not stop the pipe and tray threads, which end with the
+  process (`win/host/mod.rs:414-418`).
 
 ## Providers
 
@@ -342,22 +366,22 @@ only the ones that matter most are repeated here.
   older than the last boot and is not shown. `win/providers/privacy.rs:175-177, 239-241`. The indicator then says
   that nothing is in use.
 - **A Bluetooth device that Windows lists late is never reported as connected**, yet its removal is: more than 2 seconds
-  after the start it is only remembered. `win/providers/devices.rs:39, 286-290`. One that drops and returns while the
-  list is being made ends up as gone (`win/providers/devices.rs:332-357`). A headset with a classic and a low-energy
+  after the start it is only remembered. `win/providers/devices.rs:39, 289-293`. One that drops and returns while the
+  list is being made ends up as gone (`win/providers/devices.rs:335-360`). A headset with a classic and a low-energy
   half is listed twice under Peripherals (`win/providers/peripherals.rs:68-88`).
 - **Sticks plugged in or pulled within the first seconds.** One that arrives during the 2 seconds of Bluetooth listing
-  counts as having been there and is not announced (`win/providers/devices.rs:249-251`). One that is pulled in that
-  time leaves a passing "Drive E:" (`win/providers/devices.rs:274-283`). The drives on Home wait for the Bluetooth
+  counts as having been there and is not announced (`win/providers/devices.rs:252-254`). One that is pulled in that
+  time leaves a passing "Drive E:" (`win/providers/devices.rs:277-286`). The drives on Home wait for the Bluetooth
   listing.
 - **A stick whose volume takes more than 6 seconds is announced twice**, first as a USB device, then as a drive.
-  `win/providers/devices.rs:37, 113-122, 136-146`. Accepted.
+  `win/providers/devices.rs:37, 116-125, 139-149`. Accepted.
 - **Switching the Brightness module off, or quitting, within a tenth of a second of moving a slider can lose the last
   level.** `win/providers/brightness.rs:211-216`.
 - **With several monitors one can wait behind another**, since the next set is taken in no order.
   `win/providers/brightness.rs:74-80`.
 - **A battery whose level Windows does not know reports nothing**, not even the charger. `win/providers/power.rs:60-69`.
 - **After a stop a few questions still go out** to a mouse (its product name) and to USB devices at start
-  (`win/providers/peripherals.rs:270`, `win/providers/devices.rs:231-233`). The test for it depends on timing. The
+  (`win/providers/peripherals.rs:270`, `win/providers/devices.rs:234-236`). The test for it depends on timing. The
   second reading of the drives has no test.
 - **Not said.** A missing consent key is looked for once a minute and never logged (`win/providers/privacy.rs:78-83`).
 
@@ -429,21 +453,20 @@ only the ones that matter most are repeated here.
 - **`isle` panics when nobody reads its error output any more**, for example `isle nonsense 2>&1 | more` closed early.
   Exit code 101 and a Rust message. `win/bin/isle.rs:92-108`, `win/cli/mod.rs:37, 149`, `win/cli/run.rs:39, 59`.
   Normal output is safe. Cure: write errors as `print` writes output.
-- **`isle` and `isle-app` panic on an argument that is not valid Unicode**, such as some old file names.
-  `win/bin/isle.rs:243`, `win/bin/isle-app.rs:18`. Cure: `args_os`.
 - **`isle pipe` stops at a write of zero bytes** by the program before it, as if the input had ended, and cuts off the
   rest. `win/cli/pipe.rs:50-51`. Ruled out: Windows gives the same answer for a closed pipe.
 - **A pipe stopped with Ctrl+C can end as done** if the input ends before the signal is noted.
   `win/cli/pipe.rs:21-23`.
-- **`isle ask` does not outlive the island.** When Isle quits, it ends with code 3, or with code 1 and "the island
-  closed the connection without answering" if that happens in the middle of an exchange, and it does not ask again
-  on the island that starts next, as `isle run` does with its activity. One look that Isle does not answer in
-  time ends it as well, with code 1 and the reason: it is not tried again. `win/cli/question.rs:75-81`. The guide
-  says so.
-- **While `isle ask` waits, the island draws itself four times a second.** Every request to a module marks the
-  island as changed, a look for the answer too. Measured on a test island over 30 seconds: 0.47% of one processor
-  core with a question waiting, 0.05% with the same pill and nobody asking. Way on: let a module say that a
-  request changed nothing. `core/shell/ipc.rs` (`ipc`), `win/cli/question.rs` (`POLL`).
+- **`isle ask` waits 30 seconds for an island that has gone, and no longer.** That is enough for an update and
+  not for a restart by hand that takes its time: then the command ends with code 3 while its question comes back
+  on the island, where a click reaches nobody. The 30 seconds cannot be set. `win/cli/question.rs` (`AWAY_MAX`).
+- **A click in the last quarter of a second before Isle quits is lost.** The label waits in memory for whoever
+  asked, and is not in `activities.json`; the question is not there any longer either, so whoever asked finds
+  `no such activity`, as after a dismissal. `core/modules/activities.rs` (`answers`).
+- **A waiting `isle ask` still costs 0.3% of one processor core**, against 0.05% for the same pill with nobody
+  asking (measured on a test island over 30 seconds; 0.47% before a look for the answer stopped redrawing the
+  island). What is left is four requests a second. Way on: hold the request open until the click.
+  `win/cli/question.rs` (`POLL`).
 - **A label outside ASCII comes back changed in Windows PowerShell 5.1.** `isle ask` prints UTF-8, and that shell
   reads a program's output in the console's code page: seen with code page 437, where `Löschen` came back eight
   characters long. The guide gives two ways round it.
@@ -451,20 +474,18 @@ only the ones that matter most are repeated here.
   (`win/host/debug.rs:85`, `win/shell/harness.rs:224`). Shift+Tab cannot be played on a test island, nor a
   combination with Ctrl, Alt or Win for a row of the Shortcuts page.
 - **One test runs a `.vbs` file through whatever is registered for it.** On a PC where that is an editor, the test opens
-  the editor and hangs. `crates/isle-win/tests/cli.rs:562-570`.
+  the editor and hangs. `crates/isle-win/tests/cli.rs:609-617`.
 
 ## Documentation and repository
 
 - **The test that compares the guide's error table with the island leaves out the timers**: `too many timers` and
-  `clear`. Both are in the code now. `crates/isle-win/tests/cli.rs:1137-1140`.
+  `clear`. Both are in the code now. `crates/isle-win/tests/cli.rs:1184-1187`.
 - **The module guide does not mention the shared state file** (`core/modules/state.rs`), so the next module that keeps
   something may write its own and lose the handling of unreadable files. `docs/MODULES.md`.
 - **A sentence is slightly off.** README says that finished timers count until they are cleared; they also go when a
   later timer ends (`README.md`, table of modules).
-- **The README in the download points at files the download does not have**: its pictures, the guides under
-  `docs/`, `SECURITY.md` and `CONTRIBUTING.md`. It is the repository's README as it stands, and reads right only
-  there. Way on: pack the guides a user needs as well, or write a short README for the download.
-  `tools/pack-release.ps1`.
+- **The README in the download needs the internet for its pictures and guides.** Its links lead to the same
+  version on GitHub, because the download holds neither. `tools/pack-release.ps1`.
 - **Unsafe blocks mostly have no note on why they are sound** (for example `win/providers/stats.rs`,
   `win/providers/privacy.rs`).
 
@@ -474,6 +495,12 @@ These were tested only in the simulator, by unit tests or not at all. The test i
 no hotkeys and never take the keyboard, so none of this could be seen there.
 
 - A real click on the pill, Escape, wheel and hover, and the keyboard handed to the island and back to the app before.
+  (One real click on a button of a question was made on 0.3.0, and `isle ask` printed its label.)
+- The Claude Code plugin with a person at the prompt of Claude Code's own terminal, and installed from GitHub. It
+  was run with `claude -p` and as a host that is asked for permissions over the SDK's stream (Claude Code 2.1.358),
+  and installed from a folder on the PC.
+- A real update of Isle while a script and a question wait. A test island was quit and started again by hand, with
+  an activity, an `isle ask` and a request of the plugin on it, and all three went on.
 - Tab, Shift+Tab, Enter, Space and the arrows from a real keyboard, in a view that has it after a click or a hotkey.
   A test island was handed Tab, Left, Enter, Space and Escape with `isle debug key` and did what they ask; Shift
   cannot be held that way.
@@ -496,7 +523,11 @@ no hotkeys and never take the keyboard, so none of this could be seen there.
   own.
 - USB devices and sticks plugged in, pulled and ejected; Bluetooth devices; notices right after login.
 - The battery of a wireless mouse while it is awake; battery notices on a laptop.
-- Notifications: the consent prompt, everything after "allowed", and the settings page that the tile opens.
+- Notifications: the consent prompt, everything after "allowed", and the settings page that the tile opens. The
+  request for the prompt is made from the provider's own thread (`win/providers/notifications.rs`, `RequestAccess`),
+  where Microsoft's guide says "must be called from UI thread"; whether the prompt comes up from there is open,
+  and so is whether Windows shows one at all for a program without a package. If it does not, "Allow in Windows"
+  does nothing and the way in is Windows Settings.
 - A download in Chrome and in Firefox, also cancelled and replaced; yt-dlp; an Explorer copy; a real app with a percentage
   in its title. Icons of other apps on dark glass (dark fringes).
 - Network changes while Isle runs, and the graphics load under real load.

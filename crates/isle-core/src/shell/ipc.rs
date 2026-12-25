@@ -32,9 +32,10 @@ impl Island {
             if !self.slots[i].enabled {
                 return off(self);
             }
-            let answer = self.with_module(i, |module, cx| module.ipc(cmd, args, cx));
-            self.dirty = true; // whatever it was, the module may show something else now
-            return match answer {
+            let answer = self.with_module(i, |module, cx| (module.ipc(cmd, args, cx), cx.out.unchanged));
+            // whatever it was, the module may show something else now, unless it says that it only read
+            self.dirty |= !matches!(answer, Some((_, true)));
+            return match answer.map(|(answer, _)| answer) {
                 Some(answer) => answer.unwrap_or_else(|| Response::err(format!("unknown command {}.{}", request.target, cut(cmd, SHOWN)))),
                 None => off(self), // it panicked over this very request
             };

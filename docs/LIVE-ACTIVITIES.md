@@ -42,8 +42,9 @@ running. It happens when the Live activities module is off, the title is empty, 
 characters, or 64 activities are running. To find out why, try the same with `isle activity start`, which
 prints the reason.
 
-If Isle is restarted while `isle run` or `isle pipe` is at work, the activity appears again with the next
-progress, or at the end. Its clock starts over, so the ending says how long it really took.
+If Isle is restarted while `isle run` or `isle pipe` is at work, the activity is back when Isle is, with its
+clock going on: see [What the island shows](#what-the-island-shows). After a logout it is not; then it
+appears again with the next progress, or at the end, and the ending says how long it really took.
 
 ### Run a command
 
@@ -188,6 +189,9 @@ isle ask "Agent" "Delete 14 files in the build folder?" --button Allow --button 
 Shows the question with one button for each `--button` and waits until you click one. Then it prints the label
 of that button and returns 0. The second text is optional.
 
+(For Claude Code's permission requests there is a ready-made plugin that asks this way:
+[integrations/claude-code](../integrations/claude-code/README.md).)
+
 Give one to three buttons. There are none by default: the label is what your script gets back, so the script
 names them. A label has 1 to 20 characters. Three buttons have room for about ten characters each. A longer label
 is cut with an ellipsis on the island and still printed whole.
@@ -245,10 +249,11 @@ for as long as the question is there. Ctrl+C and closing the console window take
 click that comes just before any of these still counts: its label is printed and the code is 0.
 
 `isle ask` asks the island for the answer four times a second, so the label is printed within a moment of the
-click. If Isle quits while the question is up, the command ends with code 3, or with code 1 and the reason when
-Isle went in the middle of an exchange. The question is not saved, and it is not asked again when Isle starts
-anew. If the `isle` process is killed outright, the question stays on the island, and a click on it then reaches
-nobody.
+click. If Isle quits while the question is up, the command waits up to 30 seconds for it to start again, as it
+does for an update: the question is back on the island that starts next, and a click there is printed like any
+other. If Isle stays away for longer, or `--timeout` passes meanwhile, the command ends with code 3, or with code
+1 and the reason if Isle is there and does not answer. If the `isle` process is killed outright, the question
+stays on the island, and a click on it then reaches nobody.
 
 Options: `--button`, `--timeout`, `--icon`, `--color`, `--priority`, and `--id` (by default `ask-` and the
 process id). Two questions that are up at the same time need two ids. Asking under an id that is on the island
@@ -356,8 +361,18 @@ cancelled ones. A failure never is.
 
 **Nothing times out.** An activity runs until something ends it. If the script or the `isle` process
 behind it was killed, it stays on the island until you dismiss it with the cross in the list or run
-`isle activity clear`. Dismissing only takes it off the island and does not stop the program. Activities
-are not saved: they are gone when Isle quits or the Live activities module is switched off.
+`isle activity clear`. Dismissing only takes it off the island and does not stop the program.
+
+**What runs comes back when Isle starts again.** Isle keeps the activities that run in
+`%LOCALAPPDATA%\Isle\activities.json`: their ids, texts, buttons, progress and times. When it starts again in
+the same Windows login, after an update say, they are back as they were, with their clocks going on, and the
+script that posted them goes on as if nothing had happened. A question comes back with its buttons; the list
+does not open for it a second time. The file follows at once when an activity starts, ends, is dismissed or
+answered, or gets other buttons, and within a second when only its progress or a text changes, so what comes
+back can be a second behind. After a logout or a restart of Windows nothing comes back: the scripts that would
+have ended those activities have ended themselves. Messages, the banners of endings, and answers that nobody
+collected are not kept. `isle activity clear` empties the file, and so does switching the Live activities
+module off.
 
 ## Talking to the pipe
 
@@ -382,7 +397,7 @@ Target `activities`:
 
 | cmd | args | answer |
 |---|---|---|
-| `start` | `id` (string, 1 to 64 characters), `title` (string, not empty); optional `subtitle` (string), `progress` (number 0 to 1), `indeterminate` (bool), `icon` (string), `color` (string), `eta` (number, seconds left), `priority` (integer 0 to 255, default 50), `buttons` (list of one to three strings of 1 to 20 characters) | ok, or error `too many activities` if 64 are running. An existing id is updated instead. |
+| `start` | `id` (string, 1 to 64 characters), `title` (string, not empty); optional `subtitle` (string), `progress` (number 0 to 1), `indeterminate` (bool), `icon` (string), `color` (string), `eta` (number, seconds left), `priority` (integer 0 to 255, default 50), `buttons` (list of one to three strings of 1 to 20 characters), `buttons_if_whole` (a list like `buttons`, in their place) | ok, or error `too many activities` if 64 are running. An existing id is updated instead. |
 | `update` | `id`, plus any of the optional fields of `start` and `title` | ok, or error `no such activity: <id>`. Setting `progress` ends `indeterminate`, and the other way round. An empty list of `buttons` takes the buttons away. |
 | `end` | `id`; optional `result` (`"ok"`, `"fail"` or `"cancel"`, default `"ok"`), `message` (string) | ok, or error `no such activity: <id>` |
 | `answer` | `id` | ok, data `{ "answer" }`: the label of the button that was clicked, given out once, or `null` while the activity runs and nobody has clicked. Error `no such activity: <id>` if nothing runs under that id and no answer is kept for it. |
@@ -410,6 +425,7 @@ What is wrong with a request is said in the answer:
 | `start {"id":"build","title":"Building","buttons":[]}` | `bad buttons: not a list of one to three short texts` |
 | `start {"id":"build","title":"Building","buttons":["1","2","3","4"]}` | `bad buttons: not a list of one to three short texts` |
 | `start {"id":"build","title":"Building","buttons":["Allow in every folder"]}` | `bad buttons: not a list of one to three short texts` |
+| `start {"id":"build","title":"Building","buttons_if_whole":[]}` | `bad buttons_if_whole: not a list of one to three short texts` |
 | `update {"id":"bild","progress":0.5}` | `no such activity: bild` |
 | `end {"id":"bild"}` | `no such activity: bild` |
 | `answer {"id":"bild"}` | `no such activity: bild` |
@@ -420,6 +436,14 @@ What is wrong with a request is said in the answer:
 an answer is cut at 64 characters. An id or title of nothing but spaces counts as missing. A `progress` of up
 to 1.001 is taken as 1, for scripts that add up parts. The error for `buttons` is the same whatever is wrong with
 them and repeats no label. A label is counted, shown and given back without the spaces around it.
+
+`buttons_if_whole` is for a question that nobody should answer unread. It is read as `buttons` is and takes
+their place, and the island offers these buttons only while it shows the title and the subtitle whole. Where it
+has to cut one of them with an ellipsis, `Cut short here: answer it where it was asked.` stands in the place of
+the buttons, and no click is taken. How much fits depends on the letters, so only the island can tell: a
+subtitle of some 48 small letters, a title of some 40. If a request has both names, `buttons_if_whole` counts.
+An island older than 0.3.1 does not know the name and shows the activity without buttons. `isle ask` has no
+option for it.
 
 A request that is refused changes nothing. An argument that is `null` counts as not given, and arguments
 with other names are ignored. If a request has both `progress` and `"indeterminate": true`, the progress

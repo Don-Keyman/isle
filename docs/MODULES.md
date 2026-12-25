@@ -229,6 +229,7 @@ Every call gets one. Through `&Cx` you can read; through `&mut Cx` you can also 
 | `cx.config` | All settings (`cx.config.appearance.reduce_motion`, say). |
 | `cx.flag(key)`, `cx.choice(key)`, `cx.number(key)` | Your own options, with the defaults from your `OptionSpec`s. |
 | `cx.data_dir` | Where to keep files that must outlive a restart. `None` in tests unless they set it. |
+| `cx.session` | A name for the Windows login the island runs in, for what must outlive a restart and not a logout: Live activities keeps what runs under it. `None` in tests unless they set it. |
 | `cx.visible` | The island is on screen (no fullscreen app, not locked, not hidden by the idle style). |
 | `cx.home_open` | Home is open, so your tile is on screen. |
 | `cx.any_view_open` | A view is open, whoever's it is: Home, Settings, your expanded view or another module's. |

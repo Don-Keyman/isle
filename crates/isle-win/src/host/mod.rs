@@ -192,11 +192,13 @@ impl Host {
 
     /// Where config and state live for this user, or for this profile.
     pub fn env(&self) -> Env {
+        // When the user logged in: no other login has that time, and the scripts of one end with it.
+        let session = crate::util::session::info().map(|session| session.LogonTime.to_string());
         if let Some(dir) = &self.profile {
-            return Env { config_path: Some(dir.join("config.json")), data_dir: Some(dir.join("data")), wall };
+            return Env { config_path: Some(dir.join("config.json")), data_dir: Some(dir.join("data")), session, wall };
         }
         let config = std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("Isle").join("config.json"));
-        Env { config_path: config, data_dir: data_dir(), wall }
+        Env { config_path: config, data_dir: data_dir(), session, wall }
     }
 
     /// The island window now exists (tray icon, hotkeys and such need it).
