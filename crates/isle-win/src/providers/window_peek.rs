@@ -22,7 +22,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION};
-use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::HiDpi::{
+    GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SendMessageTimeoutW, PW_RENDERFULLCONTENT,
     SMTO_ABORTIFHUNG, WM_NULL,
@@ -163,12 +165,16 @@ fn size_to_fit((w, h): Size, (max_w, max_h): Size) -> Size {
     if w <= max_w && h <= max_h {
         return (w, h);
     }
-    let scaled = |side: u32, to: u32, from: u32| ((side as f64 * to as f64 / from as f64).round() as u32).max(1);
     if w as u64 * max_h as u64 >= h as u64 * max_w as u64 {
-        (max_w, scaled(h, max_w, w))
+        (max_w, scaled(h, max_w, w).max(1))
     } else {
-        (scaled(w, max_h, h), max_h)
+        (scaled(w, max_h, h).max(1), max_h)
     }
+}
+
+/// `side` of something `from` long, once that is `to` long.
+fn scaled(side: u32, to: u32, from: u32) -> u32 {
+    (side as f64 * to as f64 / from as f64).round() as u32
 }
 
 /// Scales the part of `src` at `x, y` with size `w, h` down to `to`: each pixel is the average of the ones it covers.
@@ -207,14 +213,22 @@ fn capture(window: u64, max: Size) -> Option<Image> {
     unsafe { GetWindowRect(hwnd, &mut outer) }.ok()?;
     // Leaves out the invisible resize border that the window rectangle includes.
     let frame: RECT = dwm_attribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS)?;
-    let (left, top) = (frame.left.max(outer.left), frame.top.max(outer.top));
+    // An app that ignores the screen's scale draws at a size of its own, which Windows stretches on the screen.
+    let mut own = RECT::default();
+    in_scale_of(hwnd, || unsafe { GetWindowRect(hwnd, &mut own) }).ok()?;
     let size = |from: i32, to: i32| u32::try_from(to - from).ok().filter(|side| *side > 0);
-    let crop = (size(left, frame.right.min(outer.right))?, size(top, frame.bottom.min(outer.bottom))?);
-    let (width, height) = (size(outer.left, outer.right)?, size(outer.top, outer.bottom)?);
+    let (width, height) = (size(own.left, own.right)?, size(own.top, own.bottom)?);
+    let (wide, high) = (size(outer.left, outer.right)?, size(outer.top, outer.bottom)?);
+    // Where an edge of the frame is in the window's own drawing.
+    let x = |edge: i32| scaled((edge - outer.left).clamp(0, wide as i32) as u32, width, wide);
+    let y = |edge: i32| scaled((edge - outer.top).clamp(0, high as i32) as u32, height, high);
+    let (left, top) = (x(frame.left), y(frame.top));
+    let crop = (x(frame.right).checked_sub(left)?, y(frame.bottom).checked_sub(top)?);
+    if crop.0 == 0 || crop.1 == 0 {
+        return None;
+    }
     let to = size_to_fit(crop, max);
-    let mut rgba = print_window(hwnd, (width, height), |bgra| {
-        shrink(bgra, width, ((left - outer.left) as u32, (top - outer.top) as u32), crop, to)
-    })?;
+    let mut rgba = print_window(hwnd, (width, height), |bgra| shrink(bgra, width, (left, top), crop, to))?;
     for pixel in rgba.chunks_exact_mut(4) {
         pixel.swap(0, 2);
         // GDI does not maintain alpha.
@@ -223,7 +237,15 @@ fn capture(window: u64, max: Size) -> Option<Image> {
     Image::new(to.0, to.1, rgba)
 }
 
-/// Hands `read` the whole window, invisible border included, as top-down BGRA.
+/// Does `f` with the window's own view of the screen's scale: sizes are then what the window takes them to be.
+fn in_scale_of<T>(hwnd: HWND, f: impl FnOnce() -> T) -> T {
+    let before = unsafe { SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd)) };
+    let out = f();
+    unsafe { SetThreadDpiAwarenessContext(before) };
+    out
+}
+
+/// Hands `read` the whole window at its own size, invisible border included, as top-down BGRA.
 fn print_window(hwnd: HWND, (width, height): Size, read: impl FnOnce(&[u8]) -> Vec<u8>) -> Option<Vec<u8>> {
     let header = BITMAPINFOHEADER {
         biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -240,7 +262,8 @@ fn print_window(hwnd: HWND, (width, height): Size, read: impl FnOnce(&[u8]) -> V
         let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
         let dc = CreateCompatibleDC(None);
         let previous = SelectObject(dc, bitmap.into());
-        let printed = !previous.is_invalid() && PrintWindow(hwnd, dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool();
+        let print = || PrintWindow(hwnd, dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool();
+        let printed = !previous.is_invalid() && in_scale_of(hwnd, print);
         let _ = GdiFlush();
         let out = printed.then(|| read(std::slice::from_raw_parts(bits as *const u8, width as usize * height as usize * 4)));
         SelectObject(dc, previous);
@@ -285,7 +308,7 @@ mod tests {
     use windows::Win32::Foundation::{COLORREF, LRESULT, POINT};
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_UNAWARE};
+    use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, DPI_AWARENESS_CONTEXT_UNAWARE};
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     const WAIT: Duration = Duration::from_secs(5);
@@ -449,11 +472,28 @@ mod tests {
     /// Windows stretches such a window on a scaled display (at 100% this shows nothing new); the picture must be filled.
     #[test]
     fn a_window_that_ignores_dpi_fills_its_picture() {
-        let window = TestWindow::with_dpi(WS_POPUP, DPI_AWARENESS_CONTEXT_UNAWARE);
+        for dpi in [DPI_AWARENESS_CONTEXT_UNAWARE, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE] {
+            let window = TestWindow::with_dpi(WS_POPUP, dpi);
+            wait_for_content(&window);
+            let image = peek_once(window.hwnd, (100, 100)).expect("a picture");
+            assert_eq!((image.width, image.height), (100, 50));
+            assert_quarters(&image, (0.0, 0.0), (100.0, 50.0));
+        }
+    }
+
+    /// The same with a title bar and the invisible border: they are cut off where they are in the window's own drawing.
+    #[test]
+    fn a_window_that_ignores_dpi_loses_its_border_and_nothing_else() {
+        let window = TestWindow::with_dpi(WS_OVERLAPPEDWINDOW, DPI_AWARENESS_CONTEXT_UNAWARE);
         wait_for_content(&window);
-        let image = peek_once(window.hwnd, (100, 100)).expect("a picture");
-        assert_eq!((image.width, image.height), (100, 50));
-        assert_quarters(&image, (0.0, 0.0), (100.0, 50.0));
+        let image = peek_once(window.hwnd, (4000, 4000)).expect("a picture");
+        // The client area ends a border's width, a pixel or two, from the sides and the bottom.
+        let (w, h) = (image.width, image.height);
+        assert!((400..=404).contains(&w) && (201..=250).contains(&h), "{w}x{h}");
+        assert_eq!(pixel(&image, 4, h - 5), BLUE);
+        assert_eq!(pixel(&image, w - 5, h - 5), WHITE);
+        assert_eq!(pixel(&image, 4, h - 195), RED);
+        assert_eq!(pixel(&image, w - 5, h - 195), GREEN);
     }
 
     #[test]

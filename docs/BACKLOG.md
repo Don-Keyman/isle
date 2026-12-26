@@ -503,7 +503,9 @@ These were tested only in the simulator, by unit tests or not at all. The test i
 no hotkeys and never take the keyboard, so none of this could be seen there.
 
 - A real click on the pill, Escape, wheel and hover, and the keyboard handed to the island and back to the app before.
-  (One real click on a button of a question was made on 0.3.0, and `isle ask` printed its label.)
+  (One real click on a button of a question was made on 0.3.0, and `isle ask` printed its label. Hover, a
+  right-click and the drag with Ctrl+Alt were done by hand on 0.3.2 before its release; Escape, the wheel and the
+  keyboard were not.)
 - The Claude Code plugin with a person at the prompt of Claude Code's own terminal. It was run with `claude -p`
   and as a host that is asked for permissions over the SDK's stream (Claude Code 2.1.358), and installed from
   GitHub.
@@ -513,8 +515,6 @@ no hotkeys and never take the keyboard, so none of this could be seen there.
   own, so "Start with Windows" should hold across `scoop update`.
 - A real update of Isle while a script and a question wait. A test island was quit and started again by hand, with
   an activity, an `isle ask` and a request of the plugin on it, and all three went on.
-- Moving the island with Ctrl+Alt and a drag by a real hand. The simulator moved it; a test island cannot be
-  handed a pointer with keys held, so no window has been moved this way yet.
 - Tab, Shift+Tab, Enter, Space and the arrows from a real keyboard, in a view that has it after a click or a hotkey.
   A test island was handed Tab, Left, Enter, Space and Escape with `isle debug key` and did what they ask; Shift
   cannot be held that way.
@@ -525,8 +525,8 @@ no hotkeys and never take the keyboard, so none of this could be seen there.
   shows the menu while the island is kept out of it.
 - Files dragged in and out: the source file still there afterwards, Escape, the next click, a drag out that passes back
   over the island, the drop position on a second monitor.
-- Music with real sound: the bars, the processor time, and the order in which real players report a new track. The player
-  with a real browser or music app, and a restart of the Windows process behind media sessions.
+- Music with real sound: the order in which players other than Spotify report a new track, the player with a real
+  browser, and a restart of the Windows process behind media sessions. (Spotify played for about 26 hours on 0.3.1.)
 - The default output changing during playback, and the island's own session staying out of the list of apps.
 - Two different default microphones, one that will not open, and which one a call uses; the privacy indicator with a
   real call.
