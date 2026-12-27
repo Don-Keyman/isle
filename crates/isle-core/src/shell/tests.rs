@@ -1156,6 +1156,31 @@ fn a_view_that_is_refused_the_keyboard_closes_like_one_that_never_asked() {
 }
 
 #[test]
+fn what_a_view_was_drawn_into_is_given_back_when_it_closes() {
+    let mut display = crate::sim::reference();
+    display.scale = 2.0;
+    let mut sim = Sim::new().with_display(display);
+    sim.run(1.0);
+    let pill = sim.app().pixels_held();
+    for view in ["home", "settings", "home"] {
+        assert!(sim.ipc("shell", view, Value::Null).ok);
+        sim.run(1.0);
+        assert!(sim.app().pixels_held() > 8 << 20, "{view} is large at this scale");
+        assert!(sim.ipc("shell", "close", Value::Null).ok);
+        sim.run(1.0);
+        let held = sim.app().pixels_held();
+        assert!(held <= 4 * pill, "{held} bytes after {view}, {pill} before");
+    }
+    // A hidden island draws no frame after it, and keeps nothing at all.
+    assert!(sim.ipc("shell", "home", Value::Null).ok);
+    sim.run(1.0);
+    sim.send(SysEvent::Presence(PresenceState { fullscreen: true, ..Default::default() }));
+    sim.run(0.5);
+    assert!(!sim.update().visible);
+    assert_eq!(sim.app().pixels_held(), 0);
+}
+
+#[test]
 fn a_right_click_is_home_also_on_what_resting_on_the_pill_has_just_opened() {
     let mut sim = sim();
     set(&mut sim, "behavior.expand_on_hover", json!(true));

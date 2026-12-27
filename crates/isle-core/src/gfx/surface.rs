@@ -12,6 +12,9 @@ pub struct Surface {
     data: Vec<u8>,
 }
 
+/// A buffer up to this many bytes is never worth giving back.
+const KEPT: usize = 256 << 10;
+
 impl Surface {
     /// A transparent surface of `width` x `height` physical pixels.
     pub fn new(width: u32, height: u32) -> Surface {
@@ -29,7 +32,7 @@ impl Surface {
     }
 
     /// Changes the size. If the size really changes the pixels become transparent;
-    /// otherwise they are left alone. Shrinking never reallocates.
+    /// otherwise they are left alone. Shrinking never reallocates; [`trim`](Self::trim) does.
     pub fn resize(&mut self, width: u32, height: u32) {
         if (width, height) == (self.width, self.height) {
             return;
@@ -37,6 +40,20 @@ impl Surface {
         (self.width, self.height) = (width, height);
         self.data.clear();
         self.data.resize(width as usize * height as usize * 4, 0);
+    }
+
+    /// Gives back what the pixels no longer need, once that is most of the buffer: a spring
+    /// changes the size on every frame, and what a view needed is not kept for the pill.
+    pub(crate) fn trim(&mut self) {
+        if self.data.capacity() > KEPT.max(self.data.len() * 4) {
+            self.data.shrink_to_fit();
+        }
+    }
+
+    /// Bytes of memory behind it.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> usize {
+        self.data.capacity()
     }
 
     /// Makes every pixel transparent.
@@ -171,6 +188,24 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_buffer_that_is_far_too_large_is_given_back_in_a_few_steps() {
+        let mut s = Surface::new(1000, 1000);
+        let (mut buffers, mut held) = (0, s.held());
+        for side in (50..1000).rev() {
+            s.resize(side, side);
+            s.data_mut()[0] = 7;
+            s.trim();
+            assert_eq!(std::mem::take(&mut s.data_mut()[0]), 7, "the picture stays");
+            assert!(s.data().len() == (side * side * 4) as usize && s.data().iter().all(|&b| b == 0));
+            assert!(s.held() <= KEPT.max(s.data().len() * 4), "{} bytes held at {side}", s.held());
+            if s.held() != held {
+                (buffers, held) = (buffers + 1, s.held());
+            }
+        }
+        assert!((1..=3).contains(&buffers), "{buffers} new buffers on the way down");
+    }
 
     #[test]
     fn resize_clears_and_never_reallocates_when_shrinking() {

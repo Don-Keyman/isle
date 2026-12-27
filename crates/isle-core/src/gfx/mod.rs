@@ -191,13 +191,22 @@ pub struct Gfx {
     pub(crate) mips: canvas::Mips,
     /// Surfaces that layers draw into, kept so that a fade does not allocate every frame.
     pub(crate) spare: Vec<Surface>,
+    /// A layer was drawn since the last [`end_frame`](Self::end_frame).
+    pub(crate) layered: bool,
 }
 
 impl Gfx {
     /// Reads the list of system fonts and picks the UI family. On the reference PC this took
     /// 79 ms the first time and 6 ms after that; fonts themselves load when first used.
     pub fn new() -> Gfx {
-        Gfx { text: text::TextSystem::new(), icons: icons::IconCache::default(), mips: canvas::Mips::default(), spare: Vec::new() }
+        Gfx { text: text::TextSystem::new(), icons: icons::IconCache::default(), mips: canvas::Mips::default(), spare: Vec::new(), layered: false }
+    }
+
+    /// Once a frame needed no layer, the fade that did is over, and what it drew into goes.
+    pub(crate) fn end_frame(&mut self) {
+        if !std::mem::take(&mut self.layered) {
+            self.spare = Vec::new();
+        }
     }
 
     /// The UI font family in use.
@@ -323,6 +332,32 @@ fn from_hsv(hue: f32, s: f32, v: f32) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geom::{rect, Rect};
+
+    /// A cross-fade draws what goes and what comes one after the other, in every frame.
+    #[test]
+    fn a_fade_between_a_small_and_a_large_picture_reuses_one_buffer_and_then_lets_it_go() {
+        let mut gfx = Gfx::new();
+        let mut surface = Surface::new(800, 600);
+        let mut frame = |gfx: &mut Gfx, fades: &[Rect]| {
+            let mut canvas = Canvas::new(gfx, &mut surface, 1.0);
+            for &area in fades {
+                canvas.layer(area, 0.5, 1.0, |c| c.fill_rect(area, Color::WHITE));
+            }
+            gfx.end_frame();
+        };
+        let (small, large) = (rect(0.0, 0.0, 200.0, 36.0), rect(0.0, 0.0, 800.0, 600.0));
+        frame(&mut gfx, &[small, large]);
+        let buffer = |gfx: &Gfx| gfx.spare.iter().map(|s| (s.data().as_ptr(), s.held())).collect::<Vec<_>>();
+        let first = buffer(&gfx);
+        assert_eq!(first.len(), 1);
+        for _ in 0..5 {
+            frame(&mut gfx, &[small, large]);
+            assert_eq!(buffer(&gfx), first, "no new buffer while it fades");
+        }
+        frame(&mut gfx, &[]);
+        assert!(gfx.spare.is_empty(), "the fade is over");
+    }
 
     fn solid(w: u32, h: u32, rgb: [u8; 3]) -> Image {
         let px = [rgb[0], rgb[1], rgb[2], 255];

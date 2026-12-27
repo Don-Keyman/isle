@@ -259,6 +259,7 @@ impl<'a> Canvas<'a> {
         if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) {
             return;
         }
+        self.gfx.layered = true;
         let mut layer = self.gfx.spare.pop().unwrap_or_default();
         layer.resize(w as u32, h as u32);
         layer.clear();

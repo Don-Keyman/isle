@@ -393,6 +393,8 @@ impl Shell {
                     let _ = ShowWindow(hwnd, SW_HIDE);
                 }
                 (shown, shade_shown) = (false, false);
+                // Hidden for hours, maybe: the bitmaps go, however large the last frame was.
+                (glass, shade) = (Surface::new(), Surface::new());
             }
 
             // A hidden island draws nothing; `stale` remembers that it owes a frame.

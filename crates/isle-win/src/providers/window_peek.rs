@@ -308,7 +308,10 @@ mod tests {
     use windows::Win32::Foundation::{COLORREF, LRESULT, POINT};
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, DPI_AWARENESS_CONTEXT_UNAWARE};
+    use windows::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE, DPI_AWARENESS_CONTEXT_UNAWARE,
+        DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED,
+    };
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     const WAIT: Duration = Duration::from_secs(5);
@@ -469,10 +472,11 @@ mod tests {
         assert_eq!(pixel(&image, x + 200, y + 100), WHITE);
     }
 
-    /// Windows stretches such a window on a scaled display (at 100% this shows nothing new); the picture must be filled.
+    /// Windows stretches such a window on a scaled display (at 100% this shows nothing new, and a system-aware window
+    /// is stretched only where the scale is not the one of the sign-in); the picture must be filled.
     #[test]
     fn a_window_that_ignores_dpi_fills_its_picture() {
-        for dpi in [DPI_AWARENESS_CONTEXT_UNAWARE, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE] {
+        for dpi in [DPI_AWARENESS_CONTEXT_UNAWARE, DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE] {
             let window = TestWindow::with_dpi(WS_POPUP, dpi);
             wait_for_content(&window);
             let image = peek_once(window.hwnd, (100, 100)).expect("a picture");

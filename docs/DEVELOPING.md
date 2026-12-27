@@ -43,6 +43,8 @@ cargo test -p isle-win
 - The `isle-core` tests touch nothing outside the temp folder and run anywhere.
 - The `isle-win` tests run on the real desktop. They show a tray icon for a moment, set and remove the real "Start with
   Windows" entry, and register test shortcuts. Run one copy of them at a time.
+- Run them before a release: CI does not, apart from `resources`. Run them once on a screen scaled to 125% or more
+  too. Those about windows that ignore the scale have nothing to check at 100%.
 - Do not run `isle-win` with `--ignored` as a whole. Some of those tests talk to your devices, and
   `shell::harness::under_debugger` starts an island that takes the keyboard and carries out real commands. Run them
   by name.

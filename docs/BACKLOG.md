@@ -19,6 +19,12 @@ only the ones that matter most are repeated here.
   no more. On a keyboard with AltGr, AltGr is Ctrl and Alt, so AltGr and a drag move it as well. The island
   stays on its monitor: a drag does not take it to another one. `core/shell/mod.rs` (`on_pointer`, `moving`),
   `core/shell/placement.rs` (`move_to`).
+- **What stays in memory after use.** On a PC with an NVIDIA card the first opening of Home loads NVIDIA's library
+  for the graphics load, about 20 MB that stay until Isle quits: loading and unloading it each time leaks inside
+  the library (`win/providers/stats.rs`, `NVML`). The cache of laid-out text grows with every new text, a song's
+  title say, to 2,048 entries, some 5 MB, and is then emptied whole (`core/gfx/text.rs`, `layouts`). In a run of 35
+  hours on one PC, 0.3.1 held 40 MB of its own at rest without any growth, and went from 43 to 47 MB over some 26
+  hours of music. That cache explains most of the rise; it was not seen emptying in the run, only in the simulator.
 - **Opacity fades the text with the glass.** It is one alpha over the whole window, so at 40% the text is dim over
   bright or busy windows. Cure: draw the glass translucent in the core and leave what is on it solid.
   `win/shell/mod.rs` (the two presents), `core/config.rs` (`opacity`). Smaller things: the wheel over the slider

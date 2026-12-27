@@ -921,6 +921,9 @@ impl Island {
             // nothing on screen to fade from when it comes back, and nothing for the pointer to be on
             (self.main.ghost, self.bubble.ghost, self.rendered) = (None, None, None);
             (self.ui.input.pointer, self.hover, self.press) = (None, None, None);
+            // nor a frame before that, which would give back what a view was drawn into
+            (self.content, self.glass, self.shadow) = Default::default();
+            self.gfx.spare = Vec::new();
             if self.moving.take().is_some() {
                 self.save_config();
             }
@@ -1219,6 +1222,11 @@ impl Island {
 
     // ---- render ----
 
+    #[cfg(test)]
+    pub(crate) fn pixels_held(&self) -> usize {
+        [&self.content, &self.glass, &self.shadow].into_iter().chain(&self.gfx.spare).map(Surface::held).sum()
+    }
+
     pub fn render(&mut self) -> Frame<'_> {
         let scale = self.scale();
         let geo = self.geometry();
@@ -1327,6 +1335,10 @@ impl Island {
         }
         if requests.close {
             self.close_view();
+        }
+        self.gfx.end_frame();
+        for surface in [&mut self.content, &mut self.glass, &mut self.shadow] {
+            surface.trim();
         }
 
         Frame { rgba: self.glass.data(), width: frame.w as u32, height: frame.h as u32, origin: (x, y), shadow: Some(self.shadow.data()) }

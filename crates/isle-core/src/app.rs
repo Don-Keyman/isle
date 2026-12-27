@@ -143,6 +143,12 @@ pub struct App {
 }
 
 impl App {
+    /// Bytes of memory behind the pictures it draws into.
+    #[cfg(test)]
+    pub(crate) fn pixels_held(&self) -> usize {
+        self.island.pixels_held()
+    }
+
     pub fn new(cfg: Config, env: Env) -> App {
         App { island: Island::new(cfg, env) }
     }

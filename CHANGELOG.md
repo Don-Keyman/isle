@@ -12,6 +12,8 @@ What changed for the people who use Isle, newest first.
   before a right-click got there, and the click then did nothing. Now it opens Home from whatever is open.
 - Picking a Screen edge or an Alignment in Settings now puts the island exactly there: what a drag, or
   `offset_x` and `offset_y` in the settings file, had added in that direction is cleared.
+- **Less memory after Home or Settings was open.** What they were drawn into is given back when they close. On
+  a screen at 150%, Isle held 31 MB of its own afterwards instead of 43; the larger the scale, the more it saves.
 - **Fixed:** on a screen scaled above 100%, the picture that App progress shows of an older program's window, one
   that ignores the scale, sat small in the upper left corner with black around it. It fills its place now.
 
