@@ -11,7 +11,7 @@ only the ones that matter most are repeated here.
 
 ## Island core and settings
 
-- **Moving the island with Ctrl+Alt and a drag** (after 0.3.1) says nothing while it happens: the pointer keeps
+- **Moving the island with Ctrl+Alt and a drag** (0.3.2) says nothing while it happens: the pointer keeps
   its arrow, and nothing in Settings or on Home tells that the gesture exists; only the README does. It starts
   on the pill only, not on the bubble and not while a view is open. A view that is already open on hover has to
   close first: Ctrl and Alt keep the pill from opening only when they are down before the pointer rests on it.
